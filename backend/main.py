@@ -167,3 +167,109 @@ def login(username: str = Form(...), password: str = Form(...), db: Session = De
         "token_type": "bearer",
         "role": user.role if hasattr(user, 'role') else "member"
     }
+
+# @app.post("/api/auth/oauth")
+# def oauth_login(payload: schemas.OAuthLoginPayload, db: Session = Depends(get_db)):
+#     email = payload.email.strip().lower()
+#     if not email:
+#         raise HTTPException(status_code=400, detail="Email không hợp lệ!")
+# 
+#     user = db.query(models.User).filter(models.User.email == email).first()
+#     
+#     if not user:
+#         hashed_pwd = utils.hash_password(utils.generate_short_code())
+#         user = models.User(email=email, password_hash=hashed_pwd)
+#         if hasattr(models.User, 'username'):
+#             username_part = email.split("@")[0]
+#             existing_user = db.query(models.User).filter(models.User.username == username_part).first()
+#             if existing_user:
+#                 username_part = f"{username_part}_{utils.generate_short_code()[:4]}"
+#             setattr(user, 'username', username_part)
+#         
+#         db.add(user)
+#         db.commit()
+#         db.refresh(user)
+#         message = "Đăng ký và đăng nhập thành công bằng tài khoản mạng xã hội!"
+#     else:
+#         message = "Đăng nhập thành công bằng tài khoản mạng xã hội!"
+# 
+#     user_email = user.email if hasattr(user, 'email') else email
+#     
+#     access_token = utils.create_access_token(
+#         data={"user_id": user.id, "email": user_email, "role": "member"}
+#     )
+#     
+#     return {
+#         "status": "success",
+#         "message": message,
+#         "access_token": access_token,
+#         "token_type": "bearer"
+#     }
+
+@app.post("/api/auth/forgot")
+def forgot_password(payload: schemas.ForgotPassword, db: Session = Depends(get_db)):
+    user = db.query(models.User).filter(models.User.email == payload.email).first()
+    if not user:
+        return {"status": "success", "message": "Nếu tài khoản tồn tại, mã OTP đặt lại mật khẩu đã được gửi."}
+
+    # Sinh mã OTP gồm 6 chữ số ngẫu nhiên
+    import random
+    otp = f"{random.randint(100000, 999999)}"
+    
+    # Lưu OTP và thời gian hết hạn (5 phút) vào DB
+    user.reset_otp = otp
+    user.reset_otp_expires_at = datetime.utcnow() + timedelta(minutes=5)
+    db.commit()
+
+    email_sent = True
+    error_msg = ""
+    try:
+        email_body = (
+            f"Xin chào,\n\n"
+            f"Chúng tôi đã nhận được yêu cầu đặt lại mật khẩu cho tài khoản này.\n"
+            f"Mã OTP xác thực đặt lại mật khẩu của bạn là:\n\n"
+            f"          {otp}\n\n"
+            f"Mã OTP này có hiệu lực trong vòng 5 phút.\n"
+            f"Nếu bạn không yêu cầu, vui lòng bỏ qua email này.\n\n"
+            f"Trân trọng,\nSLinkTrack Team"
+        )
+        utils.send_email(
+            subject="[SLinkTrack] Mã OTP đặt lại mật khẩu",
+            body=email_body,
+            to_email=user.email
+        )
+    except Exception as err:
+        email_sent = False
+        error_msg = str(err)
+        print(f"SMTP Error occurred (OTP generated: {otp}): {err}")
+
+    if email_sent:
+        response = {"status": "success", "message": "Đã gửi mã OTP đặt lại mật khẩu. Vui lòng kiểm tra hộp thư."}
+    else:
+        response = {
+            "status": "success", 
+            "message": f"Đã tạo OTP thành công nhưng không thể gửi email do lỗi SMTP. Dùng mã OTP: {otp} để đặt lại mật khẩu."
+        }
+    
+    # Luôn luôn trả về OTP trong payload phản hồi để hỗ trợ môi trường chạy thử (dev/test)
+    response["otp"] = otp
+    return response
+
+
+@app.post("/api/auth/reset")
+def reset_password(payload: schemas.ResetPassword, db: Session = Depends(get_db)):
+    user = db.query(models.User).filter(models.User.email == payload.email).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Người dùng không tồn tại")
+
+    if not user.reset_otp or user.reset_otp != payload.otp:
+        raise HTTPException(status_code=400, detail="Mã OTP không chính xác")
+
+    if user.reset_otp_expires_at and user.reset_otp_expires_at < datetime.utcnow():
+        raise HTTPException(status_code=400, detail="Mã OTP đã hết hạn (chỉ có hiệu lực trong 5 phút)")
+
+    user.password_hash = utils.hash_password(payload.new_password)
+    user.reset_otp = None
+    user.reset_otp_expires_at = None
+    db.commit()
+    return {"status": "success", "message": "Mật khẩu đã được cập nhật thành công."}
