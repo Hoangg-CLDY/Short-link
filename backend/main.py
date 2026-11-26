@@ -273,3 +273,84 @@ def reset_password(payload: schemas.ResetPassword, db: Session = Depends(get_db)
     user.reset_otp_expires_at = None
     db.commit()
     return {"status": "success", "message": "Mật khẩu đã được cập nhật thành công."}
+
+# --- API TẠO ĐƯỜNG DẪN RÚT GỌN MỚI ---
+@app.post("/api/shorten")
+def shorten_url(payload: schemas.ShortenRequest, current_user: Optional[models.User] = Depends(get_current_user_optional), db: Session = Depends(get_db)):
+    if payload.alias:
+        existing = db.query(models.Link).filter(models.Link.short_code == payload.alias).first()
+        if existing:
+            raise HTTPException(status_code=400, detail="Alias/Hậu tố tùy chỉnh này đã được sử dụng!")
+        short_code = payload.alias
+    else:
+        while True:
+            short_code = utils.generate_short_code()
+            existing = db.query(models.Link).filter(models.Link.short_code == short_code).first()
+            if not existing:
+                break
+
+    domain_id = None
+    final_domain_name = None
+    if getattr(payload, 'domain_id', None):
+        selected_domain = db.query(models.Domain).filter(models.Domain.id == payload.domain_id).first()
+        if not selected_domain:
+            raise HTTPException(status_code=404, detail="Domain tùy chỉnh không tồn tại!")
+        domain_id = selected_domain.id
+        final_domain_name = selected_domain.domain_name
+    elif getattr(payload, 'domain', None):
+        domain_name = payload.domain.strip()
+        if domain_name.startswith("http://") or domain_name.startswith("https://"):
+            domain_name = domain_name.split("://", 1)[1]
+        domain_name = domain_name.rstrip("/")
+        if domain_name:
+            selected_domain = db.query(models.Domain).filter(models.Domain.domain_name == domain_name).first()
+            if not selected_domain:
+                selected_domain = models.Domain(domain_name=domain_name, workspace_id=payload.workspace_id if getattr(payload, 'workspace_id', None) else None)
+                db.add(selected_domain)
+                db.commit()
+                db.refresh(selected_domain)
+            domain_id = selected_domain.id
+            final_domain_name = selected_domain.domain_name
+
+    params_value = payload.params.strip() if getattr(payload, 'params', None) else None
+    if params_value == "":
+        params_value = None
+
+    link_pwd_hash = None
+    if getattr(payload, 'password', None) and payload.password.strip():
+        link_pwd_hash = utils.hash_password(payload.password.strip())
+
+    new_link = models.Link(
+        original_url=payload.url,
+        name=payload.name.strip() if getattr(payload, 'name', None) else None,
+        short_code=short_code,
+        domain_id=domain_id,
+        workspace_id=payload.workspace_id if getattr(payload, 'workspace_id', None) else None,
+        user_id=current_user.id if current_user else None,
+        params=params_value,
+        expired_at=payload.expired_at,
+        password_hash=link_pwd_hash,
+        status="active"
+    )
+    db.add(new_link)
+    db.commit()
+    db.refresh(new_link)
+
+    short_url = f"https://{final_domain_name}/{short_code}" if final_domain_name else f"http://localhost:8000/{short_code}"
+    return {
+        "status": "success",
+        "message": "Tạo liên kết rút gọn thành công!",
+        "short_code": short_code,
+        "name": new_link.name,
+        "short_url": short_url
+    }
+
+# --- API TỰ ĐỘNG XUẤX FILE ẢNH QR CODE ĐỘNG ---
+@app.get("/api/qrcode/{short_code}")
+def get_qr_code(short_code: str, db: Session = Depends(get_db)):
+    link = db.query(models.Link).filter(models.Link.short_code == short_code).first()
+    if not link:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đường dẫn tương ứng để tạo QR!")
+        
+    qr_stream = utils.generate_qrcode_stream(short_code)
+    return StreamingResponse(qr_stream, media_type="image/png")
