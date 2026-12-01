@@ -354,3 +354,239 @@ def get_qr_code(short_code: str, db: Session = Depends(get_db)):
         
     qr_stream = utils.generate_qrcode_stream(short_code)
     return StreamingResponse(qr_stream, media_type="image/png")
+
+# --- API ĐIỀU HƯỚNG LINK & QUÉT ANALYTICS NGẦM ---
+def get_password_prompt_html(short_code: str, error: Optional[str] = None) -> str:
+    error_html = f'<div class="error-message">{error}</div>' if error else ''
+    return f"""<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SLinkTrack - Nhập mật khẩu truy cập</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    <style>
+        body {{
+            margin: 0;
+            padding: 0;
+            background-color: #0b0b0f;
+            color: #e8e8f0;
+            font-family: 'Inter', sans-serif;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+        }}
+        .container {{
+            width: 100%;
+            max-width: 400px;
+            padding: 20px;
+        }}
+        .card {{
+            background-color: #111118;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 16px;
+            padding: 32px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+            text-align: center;
+        }}
+        .logo {{
+            font-size: 24px;
+            font-weight: 800;
+            margin-bottom: 24px;
+            color: #e8e8f0;
+        }}
+        .logo span {{
+            color: #a29bfe;
+        }}
+        .lock-icon {{
+            font-size: 48px;
+            margin-bottom: 16px;
+            display: inline-block;
+        }}
+        h2 {{
+            font-size: 18px;
+            font-weight: 600;
+            margin: 0 0 8px 0;
+        }}
+        p {{
+            font-size: 13px;
+            color: #7a7a9a;
+            margin: 0 0 24px 0;
+        }}
+        .input-group {{
+            text-align: left;
+            margin-bottom: 20px;
+        }}
+        label {{
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+            color: #7a7a9a;
+            letter-spacing: 0.5px;
+            display: block;
+            margin-bottom: 6px;
+        }}
+        input {{
+            width: 100%;
+            box-sizing: border-box;
+            background-color: #18181f;
+            border: 1px solid rgba(255, 255, 255, 0.07);
+            border-radius: 8px;
+            padding: 12px;
+            color: white;
+            font-size: 14px;
+            outline: none;
+            transition: all 0.3s;
+        }}
+        input:focus {{
+            border-color: #6c5ce7;
+            box-shadow: 0 0 0 2px rgba(108, 92, 231, 0.15);
+        }}
+        button {{
+            width: 100%;
+            background-color: #6c5ce7;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            padding: 12px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+        }}
+        button:hover {{
+            background-color: #5b4bc4;
+        }}
+        .error-message {{
+            background-color: rgba(255, 118, 117, 0.15);
+            border: 1px solid rgba(255, 118, 117, 0.3);
+            color: #ff7675;
+            font-size: 12px;
+            padding: 10px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            text-align: left;
+        }}
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="card">
+            <div class="logo">SLink<span>Track</span></div>
+            <div class="lock-icon">🔒</div>
+            <h2>Mật khẩu yêu cầu</h2>
+            <p>Liên kết này được bảo vệ bằng mật khẩu. Vui lòng nhập mật khẩu chính xác để tiếp tục.</p>
+            
+            <form method="POST" action="/{short_code}">
+                {error_html}
+                <div class="input-group">
+                    <label>Mật khẩu truy cập</label>
+                    <input type="password" name="password" required placeholder="Nhập mật khẩu tại đây..." autofocus />
+                </div>
+                <button type="submit">Xác nhận & Truy cập</button>
+            </form>
+        </div>
+    </div>
+</body>
+</html>"""
+
+def perform_tracking_and_redirect(link: models.Link, request: Request, db: Session):
+    ip_address = request.client.host if request.client else "127.0.0.1"
+    user_agent_string = request.headers.get("user-agent", "")
+    user_agent = parse(user_agent_string)
+    
+    if user_agent.is_mobile:
+        device_type = "Mobile (Điện thoại)"
+    elif user_agent.is_tablet:
+        device_type = "Tablet (Máy tính bảng)"
+    else:
+        device_type = "Desktop (Máy tính vuông)"
+
+    os_name = user_agent.os.family       
+    browser_name = user_agent.browser.family 
+
+    referer = request.headers.get("referer", "")
+    traffic_source = "Direct (Trực tiếp / Gõ URL)"
+    if referer:
+        referer_lower = referer.lower()
+        if "facebook.com" in referer_lower or "fb.me" in referer_lower:
+            traffic_source = "Facebook"
+        elif "instagram.com" in referer_lower:
+            traffic_source = "Instagram"
+        elif "zalo" in referer_lower or "zalo.me" in referer_lower:
+            traffic_source = "Zalo"
+        elif "tiktok.com" in referer_lower:
+            traffic_source = "TikTok"
+        elif "youtube.com" in referer_lower or "youtu.be" in referer_lower:
+            traffic_source = "YouTube"
+        elif "twitter.com" in referer_lower or "t.co" in referer_lower or "x.com" in referer_lower:
+            traffic_source = "Twitter / X"
+        elif "linkedin.com" in referer_lower:
+            traffic_source = "LinkedIn"
+        elif "google" in referer_lower:
+            traffic_source = "Google Search"
+        else:
+            try:
+                from urllib.parse import urlparse
+                domain = urlparse(referer).netloc
+                if domain.startswith("www."):
+                    domain = domain[4:]
+                traffic_source = domain if domain else "Website khác"
+            except Exception:
+                traffic_source = "Website khác"
+
+    new_log = models.ClickLog(
+        link_id=link.id,
+        ip_address=ip_address,
+        device_type=device_type,
+        os=os_name,
+        browser=browser_name,
+        traffic_source=traffic_source,
+        referer=referer if referer else None
+    )
+    db.add(new_log)
+    db.commit()
+
+    target_url = link.original_url
+    if getattr(link, 'params', None):
+        params = link.params.strip()
+        if params.startswith("?") or params.startswith("&"):
+            params = params[1:]
+        if params:
+            connector = "&" if "?" in target_url else "?"
+            target_url = f"{target_url}{connector}{params}"
+
+    return RedirectResponse(url=target_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+
+# --- API ĐIỀU HƯỚNG LINK & QUÉT ANALYTICS NGẦM ---
+@app.get("/{short_code}")
+def redirect_and_track(short_code: str, request: Request, db: Session = Depends(get_db)):
+    link = db.query(models.Link).filter(models.Link.short_code == short_code, models.Link.status == "active").first()
+    if not link:
+        raise HTTPException(status_code=404, detail="Đường dẫn không tồn tại hoặc đã bị tạm dừng!")
+
+    if getattr(link, 'expired_at', None) and link.expired_at < datetime.utcnow():
+        raise HTTPException(status_code=404, detail="Đường dẫn đã hết hạn.")
+
+    if link.password_hash:
+        return HTMLResponse(content=get_password_prompt_html(short_code), status_code=200)
+
+    return perform_tracking_and_redirect(link, request, db)
+
+@app.post("/{short_code}")
+def verify_password_and_redirect(short_code: str, request: Request, password: str = Form(...), db: Session = Depends(get_db)):
+    link = db.query(models.Link).filter(models.Link.short_code == short_code, models.Link.status == "active").first()
+    if not link:
+        raise HTTPException(status_code=404, detail="Đường dẫn không tồn tại hoặc đã bị tạm dừng!")
+
+    if getattr(link, 'expired_at', None) and link.expired_at < datetime.utcnow():
+        raise HTTPException(status_code=404, detail="Đường dẫn đã hết hạn.")
+
+    if not link.password_hash:
+        return perform_tracking_and_redirect(link, request, db)
+
+    if not utils.verify_password(password.strip(), link.password_hash):
+        return HTMLResponse(content=get_password_prompt_html(short_code, error="Mật khẩu không chính xác! Vui lòng thử lại."), status_code=200)
+
+    return perform_tracking_and_redirect(link, request, db)
