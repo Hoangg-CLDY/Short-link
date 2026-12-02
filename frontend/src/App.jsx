@@ -290,6 +290,32 @@ export default function App() {
     updateLanguage(nextLang);
   };
 
+  const downloadClickCsv = async (shortCode) => {
+    try {
+      const response = await fetch(`${API_URL}/api/analytics/${shortCode}/export`);
+      if (!response.ok) {
+        throw new Error('Export failed');
+      }
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `clicks_${shortCode}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      showNotification('error', `❌ ${t.toastError}`, 'Không thể tải dữ liệu.');
+    }
+  };
+
+  const openLinkDetails = (shortCode) => {
+    setActiveShortCode(shortCode);
+    setCurrentScreen('linkDetails');
+    fetchLinkAnalytics(shortCode);
+  };
+
   const handleLogin = async (e) => {
     e.preventDefault();
     try {
@@ -507,6 +533,266 @@ export default function App() {
         }
       }
     } catch (err) { console.error(err); }
+  };
+
+  const fetchWorkspaces = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) return;
+      const response = await fetch(`${API_URL}/api/workspaces`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setWorkspaces(data.workspaces || []);
+      } else {
+        if (response.status === 401) {
+          handleAuthExpiry();
+          return;
+        }
+        setWorkspaces([
+          { id: 1, name: 'Team Marketing', role: 'owner' },
+          { id: 2, name: 'Dự án Alpha', role: 'editor' }
+        ]);
+      }
+    } catch (err) {
+      console.error(err);
+      setWorkspaces([
+        { id: 1, name: 'Team Marketing', role: 'owner' },
+        { id: 2, name: 'Dự án Alpha', role: 'editor' }
+      ]);
+    }
+  };
+
+  const fetchAdminData = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) return;
+
+      const headers = { 'Authorization': `Bearer ${token}` };
+
+      const usersRes = await fetch(`${API_URL}/api/admin/users`, { headers });
+      if (usersRes.ok) {
+        const usersData = await usersRes.json();
+        setAdminUsers(usersData.users || []);
+      }
+
+      const linksRes = await fetch(`${API_URL}/api/admin/links`, { headers });
+      if (linksRes.ok) {
+        const linksData = await linksRes.json();
+        setAdminLinks(linksData.links || []);
+      }
+
+      const wsRes = await fetch(`${API_URL}/api/admin/workspaces`, { headers });
+      if (wsRes.ok) {
+        const wsData = await wsRes.json();
+        setAdminWorkspaces(wsData.workspaces || []);
+      }
+    } catch (err) {
+      console.error("Admin fetch error:", err);
+    }
+  };
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    const savedUser = localStorage.getItem('username');
+    const savedRole = localStorage.getItem('role') || 'member';
+    if (token) {
+      if (savedUser) setUsername(savedUser);
+      setUserRole(savedRole);
+      setCurrentScreen('dashboard');
+      fetchAllLinks();
+      fetchWorkspaces();
+    }
+
+    // Không dùng token JWT để reset mật khẩu nữa
+
+    fetch(`${API_URL}/api/system/alerts`)
+      .then(res => res.json()).then(d => { if (d.status === 'success') setSystemAlerts(d.alerts); })
+      .catch(err => console.error(err));
+  }, []);
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (token && currentScreen === 'dashboard') {
+      fetchAllLinks();
+    }
+  }, [currentWorkspace]);
+
+  useEffect(() => {
+    if (currentScreen !== 'dashboard') return;
+    if (links.length === 0) return;
+    const targetCode = filterLinkCode === 'all' ? 'all' : filterLinkCode;
+    fetchLinkAnalytics(targetCode);
+  }, [filterMode, filterStartDate, filterEndDate, filterLinkCode, currentScreen, links.length]);
+
+  const handleToggleLinkStatus = async (shortCode) => {
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_URL}/api/links/${shortCode}/toggle`, {
+        method: 'PUT',
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', '✅ Thành công', data.message);
+        fetchAllLinks();
+      } else {
+        showNotification('error', '❌ Lỗi', data.detail || 'Không thể thay đổi trạng thái');
+      }
+    } catch (err) {
+      showNotification('error', '💥 Lỗi', 'Hỏng kết nối.');
+    }
+  };
+
+  const handleDeleteLink = async (link) => {
+    const isActive = link.status === 'active';
+    let force = false;
+    
+    if (isActive) {
+      const confirmMsg = lang === 'vi' 
+        ? 'Liên kết này đang chạy chiến dịch. Chỉ có thể xóa các liên kết đã kết thúc chiến dịch. Bạn có muốn kết thúc chiến dịch và xóa liên kết này ngay lập tức không?'
+        : 'This link is currently active. Do you want to end the campaign and delete this link immediately?';
+      if (!window.confirm(confirmMsg)) return;
+      force = true;
+    } else {
+      const confirmMsg = lang === 'vi' 
+        ? 'Bạn có chắc chắn muốn xóa liên kết rút gọn này?' 
+        : 'Are you sure you want to delete this shortened link?';
+      if (!window.confirm(confirmMsg)) return;
+    }
+
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_URL}/api/links/${link.short_code}?force=${force}`, {
+        method: 'DELETE',
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', '✅ Thành công', data.message);
+        fetchAllLinks();
+      } else {
+        showNotification('error', '❌ Lỗi', data.detail);
+      }
+    } catch (err) {
+      showNotification('error', '💥 Lỗi', 'Hỏng kết nối.');
+    }
+  };
+
+  const openEditModal = (link) => {
+    setEditingShortCode(link.short_code);
+    setEditLinkStatus(link.status);
+    setEditLinkName(link.name || '');
+    
+    if (link.expired_at) {
+      try {
+        const date = new Date(link.expired_at);
+        const tzOffset = date.getTimezoneOffset() * 60000;
+        const localISOTime = (new Date(date.getTime() - tzOffset)).toISOString().slice(0, 16);
+        setEditExpiredAt(localISOTime);
+      } catch (e) {
+        setEditExpiredAt('');
+      }
+    } else {
+      setEditExpiredAt('');
+    }
+    setIsEditModalOpen(true);
+  };
+
+  const handleEditSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_URL}/api/links/${editingShortCode}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          name: editLinkStatus === 'paused' ? editLinkName : undefined,
+          expired_at: editExpiredAt ? new Date(editExpiredAt).toISOString() : null
+        })
+      });
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', '✅ Thành công', data.message);
+        setIsEditModalOpen(false);
+        fetchAllLinks();
+      } else {
+        showNotification('error', '❌ Lỗi', data.detail);
+      }
+    } catch (err) {
+      showNotification('error', '💥 Lỗi', 'Hỏng kết nối.');
+    }
+  };
+
+  const renderChartSVG = () => {
+    let data = [0, 0];
+    let labels = ['', ''];
+    
+    if (analyticsData?.charts?.clicks_over_time) {
+      const entries = Object.entries(analyticsData.charts.clicks_over_time);
+      if (entries.length > 0) {
+        labels = entries.map(([date]) => {
+          const parts = date.split('-');
+          return parts.length === 3 ? `${parts[2]}/${parts[1]}` : date;
+        });
+        data = entries.map(([, val]) => val);
+        
+        if (data.length === 1) {
+          data = [0, data[0]];
+          labels = ['', labels[0]];
+        }
+      }
+    } else {
+      data = [15, 25, 18, 42, 30, 65, 45, 78, 52, 95, 80, 110];
+      labels = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
+    }
+
+    const W = 520, H = 180, pad = { t: 20, r: 20, b: 25, l: 35 };
+    const iW = W - pad.l - pad.r, iH = H - pad.t - pad.b;
+    const maxV = Math.max(...data, 10), n = data.length;
+    const points = data.map((v, i) => [pad.l + (i / (n - 1)) * iW, pad.t + iH * (1 - v / maxV)]);
+    
+    let d = `M ${points[0][0]} ${points[0][1]}`;
+    for (let i = 1; i < points.length; i++) {
+      const cx = (points[i - 1][0] + points[i][0]) / 2;
+      d += ` C ${cx} ${points[i - 1][1]}, ${cx} ${points[i][1]}, ${points[i][0]} ${points[i][1]}`;
+    }
+
+    return (
+      <svg className="w-full h-full" viewBox={`0 0 ${W} ${H}`}>
+        <defs>
+          <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#6c5ce7" stopOpacity="0.25" /><stop offset="100%" stopColor="#6c5ce7" stopOpacity="0.01" /></linearGradient>
+          <linearGradient id="lineGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stopColor="#a29bfe" /><stop offset="100%" stopColor="#fd79a8" /></linearGradient>
+        </defs>
+        {[0, 0.5, 1].map((f, idx) => {
+          const y = pad.t + iH * (1 - f);
+          return (
+            <g key={idx}>
+              <line x1={pad.l} x2={W - pad.r} y1={y} y2={y} stroke="rgba(255,255,255,0.04)" strokeWidth="1" />
+              <text x={pad.l - 8} y={y + 3} textAnchor="end" fontSize="9" fill="rgba(122,122,154,0.5)">{Math.round(maxV * f)}</text>
+            </g>
+          );
+        })}
+        <path d={`${d} L ${points[points.length - 1][0]} ${H - pad.b} L ${points[0][0]} ${H - pad.b} Z`} fill="url(#areaGrad)" />
+        <path d={d} fill="none" stroke="url(#lineGrad)" strokeWidth="2" strokeLinecap="round" />
+        {points.map((pt, idx) => (
+          <g key={idx}>
+            <circle cx={pt[0]} cy={pt[1]} r="3" fill="#fd79a8" stroke="#111118" strokeWidth="1.5" />
+            {idx % Math.ceil(n / 6) === 0 && (
+              <text x={pt[0]} y={H - 5} textAnchor="middle" fontSize="8" fill="rgba(122,122,154,0.6)">{labels[idx]}</text>
+            )}
+          </g>
+        ))}
+      </svg>
+    );
   };
 
   return (
@@ -732,6 +1018,205 @@ export default function App() {
               <button type="submit" className="bg-[#4ade80] text-[#0a0a0f] text-xs font-bold py-2.5 rounded-xl cursor-pointer">{t.resetSubmit}</button>
             </form>
             <div className="text-center text-xs text-[#7a7a9a] mt-5"><button className="text-[#a29bfe] cursor-pointer hover:underline" onClick={() => setCurrentScreen('login')}>{t.backToLogin}</button></div>
+          </div>
+        </div>
+      )}
+
+      {currentScreen === 'dashboard' && (
+        <div className="flex w-full min-h-screen text-[#e8e8f0]">
+          <aside className="w-[220px] bg-[#111118] border-r border-[rgba(255,255,255,0.07)] flex flex-col py-6 fixed top-0 left-0 bottom-0">
+            <div className="px-5 pb-7 flex items-center gap-2.5">
+              <div className="text-xl font-extrabold text-[#e8e8f0]">SLink<span className="text-[#a29bfe]">Track</span></div>
+            </div>
+            <div className="px-3 mb-1 flex-1">
+              <div className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs cursor-pointer ${currentScreen === 'dashboard' ? 'bg-[rgba(108,92,231,0.15)] text-[#a29bfe]' : 'text-[#7a7a9a] hover:bg-[#18181f]'}`} onClick={() => setCurrentScreen('dashboard')}>📊 {t.dashboardTitle}</div>
+              <div className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs cursor-pointer mt-1 ${currentScreen === 'workspaces' ? 'bg-[rgba(108,92,231,0.15)] text-[#a29bfe]' : 'text-[#7a7a9a] hover:bg-[#18181f]'}`} onClick={() => setCurrentScreen('workspaces')}>👥 {t.workspaces}</div>
+              {(userRole === 'admin' || username.toLowerCase().startsWith('admin')) && (
+                <div className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs cursor-pointer mt-1 ${currentScreen === 'admin' ? 'bg-[rgba(108,92,231,0.15)] text-[#a29bfe]' : 'text-[#7a7a9a] hover:bg-[#18181f]'}`} onClick={() => { fetchAdminData(); setCurrentScreen('admin'); }}>
+                  ⚙️ {lang === 'vi' ? 'Quản trị hệ thống' : 'System Admin'}
+                </div>
+              )}
+            </div>
+            <div className="px-5 pt-4 border-t border-[rgba(255,255,255,0.07)] flex justify-between items-center">
+              <div className="text-[11px] font-semibold truncate max-w-[80px]">{username}</div>
+              <button className="text-[10px] text-[#ff7675] cursor-pointer" onClick={() => { localStorage.clear(); setCurrentScreen('login'); }}>{t.logout}</button>
+            </div>
+          </aside>
+
+          <div className="ml-[220px] flex-1 flex flex-col">
+            <div className="bg-[#111118] border-b border-[rgba(255,255,255,0.07)] px-7 py-3.5 flex items-center justify-between sticky top-0">
+              <div className="flex items-center gap-3">
+                <div className="text-sm font-bold">{t.dashboardTitle || 'Dashboard'}</div>
+                <select className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] rounded-lg px-2 py-1 text-xs text-white outline-none" value={currentWorkspace} onChange={(e) => setCurrentWorkspace(e.target.value)}>
+                  <option value="personal">{lang === 'vi' ? 'Cá nhân' : 'Personal'}</option>
+                  {workspaces.map(ws => <option key={ws.id} value={ws.id}>{ws.name}</option>)}
+                </select>
+              </div>
+              <div className="flex items-center gap-2">
+                <button className="bg-[#6c5ce7] text-white px-4 py-2 rounded-lg font-semibold text-xs cursor-pointer" onClick={() => setIsCreateOpen(true)}>{t.createLink}</button>
+                <select value={lang} onChange={(e) => updateLanguage(e.target.value)} className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none cursor-pointer">
+                  <option value="vi">VN</option>
+                  <option value="en">EN</option>
+                </select>
+                <select value={theme} onChange={(e) => { setTheme(e.target.value); localStorage.setItem('theme', e.target.value); }} className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none cursor-pointer">
+                  <option value="dark">{lang === 'vi' ? 'Tối' : 'Dark'}</option>
+                  <option value="light">{lang === 'vi' ? 'Sáng' : 'Light'}</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="p-7">
+              <div className="grid grid-cols-4 gap-4 mb-6">
+                <div className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-xl p-5">
+                  <div className="text-[11px] text-[#7a7a9a] uppercase">{t.clicksSelectedLink || 'Selected link clicks'}</div>
+                  <div className="text-3xl font-extrabold text-[#a29bfe]">{analyticsData?.summary?.total_clicks || 0}</div>
+                </div>
+                <div className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-xl p-5">
+                  <div className="text-[11px] text-[#7a7a9a] uppercase">{t.totalLinks || 'Total links'}</div>
+                  <div className="text-3xl font-extrabold text-[#00cec9]">{links.length}</div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-4 mb-6">
+                <div className="col-span-2 bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-xl p-5 flex flex-col">
+                  
+                  {/* BỘ LỌC BIỂU ĐỒ */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-[rgba(255,255,255,0.04)]">
+                    <div className="text-xs font-bold text-[#a29bfe] uppercase">{lang === 'vi' ? '📊 Thống kê lượt click' : '📊 Click Statistics'}</div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      {/* Lọc theo Link */}
+                      <div className="flex items-center gap-1.5">
+                        <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{lang === 'vi' ? 'Chọn liên kết:' : 'Select link:'}</label>
+                        <select className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] rounded-lg px-2 py-1 text-[11px] text-white outline-none" value={filterLinkCode} onChange={(e) => setFilterLinkCode(e.target.value)}>
+                          <option value="all">{t.allLinks}</option>
+                          {links.map((link, idx) => (
+                            <option key={idx} value={link.short_code}>/{link.short_code} ({link.name || (lang === 'vi' ? 'Không tên' : 'No name')})</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Lọc theo thời gian */}
+                      <div className="flex items-center gap-1.5">
+                        <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{lang === 'vi' ? 'Thời gian:' : 'Time range:'}</label>
+                        <select className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] rounded-lg px-2 py-1 text-[11px] text-white outline-none" value={filterMode} onChange={(e) => setFilterMode(e.target.value)}>
+                          <option value="today">{lang === 'vi' ? 'Hôm nay' : 'Today'}</option>
+                          <option value="7days">{lang === 'vi' ? '7 ngày qua' : 'Last 7 days'}</option>
+                          <option value="30days">{lang === 'vi' ? '30 ngày qua' : 'Last 30 days'}</option>
+                          <option value="custom">{lang === 'vi' ? 'Tùy chỉnh' : 'Custom range'}</option>
+                        </select>
+                      </div>
+
+                      {/* Chọn khoảng ngày tùy chỉnh */}
+                      {filterMode === 'custom' && (
+                        <div className="flex items-center gap-1.5">
+                          <input type="date" className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] rounded-lg px-2 py-0.5 text-[11px] text-white outline-none" value={filterStartDate} onChange={(e) => setFilterStartDate(e.target.value)} />
+                          <span className="text-[10px] text-[#7a7a9a]">-</span>
+                          <input type="date" className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] rounded-lg px-2 py-0.5 text-[11px] text-white outline-none" value={filterEndDate} onChange={(e) => setFilterEndDate(e.target.value)} />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="h-[150px] w-full">{renderChartSVG()}</div>
+                </div>
+                <div className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-xl p-5 flex flex-col items-center justify-center">
+                  {analyticsData?.link_info?.short_code && analyticsData.link_info.short_code !== 'all' ? (
+                    <>
+                      <div className="bg-white p-1.5 rounded-lg"><img src={`${API_URL}/api/qrcode/${analyticsData.link_info.short_code}`} alt="QR" className="w-20 h-20" /></div>
+                    </>
+                  ) : <div className="text-xs italic text-[#7a7a9a]">{t.chartHint}</div>}
+                </div>
+              </div>
+
+              <div className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-xl overflow-hidden">
+                <div className="p-4 bg-[#14141c] font-bold text-sm">{t.systemTitle || 'SQLite Data System'}</div>
+                <table className="w-full text-left">
+                  <thead>
+                    <tr className="bg-[#18181f] text-[11px] text-[#4a4a6a] border-b border-[rgba(255,255,255,0.07)]">
+                      <th className="p-4">{t.tableShort}</th>
+                      <th className="p-4">{t.tableClicks}</th>
+                      <th className="p-4 text-center">{t.tableQr}</th>
+                      <th className="p-4 text-center">{t.copy}</th>
+                      <th className="p-4">{lang === 'vi' ? 'Trạng thái' : 'Status'}</th>
+                      <th className="p-4 text-center">{lang === 'vi' ? 'Hành động' : 'Actions'}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {links.map((link, idx) => (
+                      <tr key={idx} className="border-b border-[rgba(255,255,255,0.04)] cursor-pointer" onClick={() => openLinkDetails(link.short_code)}>
+                        <td className="p-4 text-xs font-mono text-[#a29bfe]">/{link.short_code}</td>
+                        <td className="p-4 text-xs font-mono">{link.clicks}</td>
+                        <td className="p-4 text-center" onClick={(e) => e.stopPropagation()}><button className="bg-[#18181f] px-2 py-1 border border-[rgba(255,255,255,0.1)] text-xs rounded cursor-pointer" onClick={() => { setSelectedShortCode(link.short_code); setIsQrOpen(true); }}>◼</button></td>
+                        <td className="p-4 text-center" onClick={(e) => e.stopPropagation()}>
+                          <button 
+                            className="bg-[#18181f] px-3 py-1 border border-[rgba(255,255,255,0.1)] text-xs rounded cursor-pointer hover:bg-[rgba(108,92,231,0.1)] hover:text-[#a29bfe] transition-colors"
+                            onClick={() => {
+                              navigator.clipboard.writeText(`${API_URL}/${link.short_code}`);
+                              showNotification('success', '📋 Thành Công', t.linkCopied);
+                            }}
+                          >
+                            📋 {t.copy}
+                          </button>
+                        </td>
+                        <td className="p-4 text-xs" onClick={(e) => e.stopPropagation()}>
+                          {link.status === 'active' && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[rgba(85,239,196,0.15)] text-[#2ed573]">
+                              {lang === 'vi' ? 'Đang chạy' : 'Running'}
+                            </span>
+                          )}
+                          {link.status === 'paused' && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[rgba(253,203,110,0.15)] text-[#eccc68]">
+                              {lang === 'vi' ? 'Đang tạm dừng' : 'Paused'}
+                            </span>
+                          )}
+                          {link.status === 'expired' && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[rgba(255,118,117,0.15)] text-[#ff4757]">
+                              {lang === 'vi' ? 'Đã kết thúc' : 'Ended'}
+                            </span>
+                          )}
+                        </td>
+                        <td className="p-4 text-center flex items-center justify-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                          {link.status !== 'expired' ? (
+                            <button 
+                              onClick={() => handleToggleLinkStatus(link.short_code)}
+                              className={`px-2 py-1 text-[10px] font-bold rounded border transition-colors cursor-pointer ${link.status === 'active' ? 'bg-[rgba(253,203,110,0.15)] border-[rgba(253,203,110,0.3)] text-[#eccc68] hover:bg-[rgba(253,203,110,0.3)]' : 'bg-[rgba(85,239,196,0.15)] border-[rgba(85,239,196,0.3)] text-[#2ed573] hover:bg-[rgba(85,239,196,0.3)]'}`}
+                            >
+                              {link.status === 'active' ? (lang === 'vi' ? '⏸️ Dừng' : 'Pause') : (lang === 'vi' ? '▶️ Chạy' : 'Run')}
+                            </button>
+                          ) : (
+                            <span className="text-[10px] text-[#7a7a9a]">-</span>
+                          )}
+
+                          {link.status !== 'expired' ? (
+                            <button 
+                              onClick={() => openEditModal(link)}
+                              className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] px-2 py-1 text-[10px] rounded text-white hover:bg-[rgba(108,92,231,0.15)] hover:text-[#a29bfe] cursor-pointer transition-colors"
+                            >
+                              {lang === 'vi' ? '✏️ Sửa' : 'Edit'}
+                            </button>
+                          ) : (
+                            <button 
+                              disabled 
+                              className="bg-[#18181f] border border-[rgba(255,255,255,0.03)] px-2 py-1 text-[10px] rounded text-[#4a4a6a] cursor-not-allowed"
+                              title={lang === 'vi' ? 'Liên kết đã kết thúc không thể sửa đổi' : 'Ended links cannot be edited'}
+                            >
+                              🔒 {lang === 'vi' ? 'Sửa' : 'Edit'}
+                            </button>
+                          )}
+
+                          <button 
+                            onClick={() => handleDeleteLink(link)}
+                            className="bg-[rgba(255,118,117,0.12)] hover:bg-[rgba(255,118,117,0.25)] border border-[rgba(255,118,117,0.2)] text-[#ff7675] px-2 py-1 text-[10px] rounded cursor-pointer transition-colors"
+                          >
+                            🗑️ {lang === 'vi' ? 'Xóa' : 'Delete'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         </div>
       )}
