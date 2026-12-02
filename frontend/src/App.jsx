@@ -626,6 +626,25 @@ export default function App() {
     fetchLinkAnalytics(targetCode);
   }, [filterMode, filterStartDate, filterEndDate, filterLinkCode, currentScreen, links.length]);
 
+  const getPeakClickDate = () => {
+    if (!analyticsData?.charts?.clicks_over_time) return null;
+    const entries = Object.entries(analyticsData.charts.clicks_over_time);
+    if (entries.length === 0) return null;
+    
+    let peakDate = '';
+    let maxClicks = -1;
+    for (const [date, count] of entries) {
+      if (count > maxClicks) {
+        maxClicks = count;
+        peakDate = date;
+      }
+    }
+    
+    const parts = peakDate.split('-');
+    const formattedDate = parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : peakDate;
+    return { date: formattedDate, clicks: maxClicks };
+  };
+
   const handleToggleLinkStatus = async (shortCode) => {
     try {
       const token = localStorage.getItem('token');
@@ -1249,6 +1268,125 @@ export default function App() {
                             🗑️ {lang === 'vi' ? 'Xóa' : 'Delete'}
                           </button>
                         </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {currentScreen === 'linkDetails' && (
+        <div className="w-full min-h-screen bg-[#0a0a0f] p-6">
+          <div className="max-w-[1200px] mx-auto">
+            <div className="flex items-center justify-between gap-3 mb-5">
+              <div>
+                <div className="text-sm text-[#7a7a9a] uppercase">{t.analyticsTitle}</div>
+                <div className="text-2xl font-bold text-[#e8e8f0]">/{activeShortCode}</div>
+              </div>
+              <div className="flex gap-2">
+                <button className="bg-[#6c5ce7] px-4 py-2 rounded-lg text-white text-xs" onClick={() => downloadClickCsv(activeShortCode)}>{t.exportData}</button>
+                <button className="bg-[#18181f] border border-[rgba(255,255,255,0.08)] px-4 py-2 rounded-lg text-xs text-[#a29bfe]" onClick={() => { setCurrentScreen('dashboard'); }}>{t.backToDashboard}</button>
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-4 mb-6">
+              <div className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-xl p-5">
+                <div className="text-[11px] text-[#7a7a9a] uppercase">{t.tableClicks}</div>
+                <div className="text-3xl font-extrabold text-[#a29bfe]">{analyticsData?.summary?.total_clicks || 0}</div>
+              </div>
+              <div className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-xl p-5">
+                <div className="text-[11px] text-[#7a7a9a] uppercase">{lang === 'vi' ? 'Ngày nhiều click nhất' : 'Peak click date'}</div>
+                <div className="text-lg font-bold text-[#fdcb6e] mt-2">
+                  {(() => {
+                    const peak = getPeakClickDate();
+                    return peak ? `${peak.date} (${peak.clicks} clicks)` : 'N/A';
+                  })()}
+                </div>
+              </div>
+              <div className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-xl p-5">
+                <div className="text-[11px] text-[#7a7a9a] uppercase mb-2">{t.domainLabel}</div>
+                <div className="text-xs text-[#e8e8f0] break-all truncate" title={analyticsData?.link_info?.original_url}>
+                  {analyticsData?.link_info?.original_url || '-'}
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-4 gap-4 mb-6">
+              {analyticsData?.charts && Object.entries(analyticsData.charts)
+                .filter(([label]) => label !== 'clicks_over_time')
+                .map(([label, values]) => {
+                  let labelText = label;
+                  if (label === 'devices') labelText = lang === 'vi' ? '📱 Thiết bị' : 'Devices';
+                  else if (label === 'operating_systems') labelText = lang === 'vi' ? '💻 Hệ điều hành' : 'Operating Systems';
+                  else if (label === 'browsers') labelText = lang === 'vi' ? '🌐 Trình duyệt' : 'Browsers';
+                  else if (label === 'traffic_sources') labelText = lang === 'vi' ? '🚦 Nguồn truy cập' : 'Traffic Sources';
+                  
+                  return (
+                    <div key={label} className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-xl p-5">
+                      <div className="text-[11px] text-[#7a7a9a] uppercase mb-3 font-bold">{labelText}</div>
+                      <div className="space-y-2">
+                        {Object.entries(values).map(([key, count]) => (
+                          <div key={key} className="text-xs flex justify-between">
+                            <span className="text-[#e8e8f0] truncate max-w-[130px]">{key}</span>
+                            <span className="font-bold text-[#a29bfe]">{count}</span>
+                          </div>
+                        ))}
+                        {Object.keys(values).length === 0 && (
+                          <div className="text-xs italic text-[#7a7a9a]">Chưa có dữ liệu.</div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+
+            {analyticsData?.edit_history && analyticsData.edit_history.length > 0 && (
+              <div className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-xl overflow-hidden mb-6">
+                <div className="p-4 bg-[#14141c] font-bold text-sm text-[#fdcb6e] flex items-center gap-2">🕰️ {lang === 'vi' ? 'Lịch sử chỉnh sửa thời gian kết thúc' : 'Expiration Date Edit History'}</div>
+                <div className="p-4 space-y-2">
+                  {analyticsData.edit_history.map((hist, index) => (
+                    <div key={index} className="text-xs flex flex-col md:flex-row md:justify-between border-b border-[rgba(255,255,255,0.04)] pb-2 last:border-b-0">
+                      <div>
+                        <span className="text-[#7a7a9a]">{lang === 'vi' ? 'Thay đổi từ ' : 'Changed from '}</span>
+                        <span className="font-mono text-[#ff7675]">{hist.old_expired_at}</span>
+                        <span className="text-[#7a7a9a]"> ➜ </span>
+                        <span className="font-mono text-[#55efc4]">{hist.new_expired_at}</span>
+                      </div>
+                      <div className="text-[11px] text-[#7a7a9a] mt-1 md:mt-0 font-mono">
+                        {lang === 'vi' ? 'Bởi: ' : 'By: '} <span className="text-[#a29bfe]">{hist.edited_by}</span> | {hist.edited_at}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-xl overflow-hidden">
+              <div className="p-4 bg-[#14141c] font-bold text-sm">{t.linkDetails || 'Click Data'}</div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left">
+                  <thead>
+                    <tr className="bg-[#18181f] text-[11px] text-[#4a4a6a] border-b border-[rgba(255,255,255,0.07)]">
+                      <th className="p-3">Timestamp</th>
+                      <th className="p-3">IP</th>
+                      <th className="p-3">Device</th>
+                      <th className="p-3">OS</th>
+                      <th className="p-3">Browser</th>
+                      <th className="p-3">Source</th>
+                      <th className="p-3">Referer</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {analyticsData?.click_rows?.map((row, idx) => (
+                      <tr key={idx} className="border-b border-[rgba(255,255,255,0.04)]">
+                        <td className="p-3 text-xs">{row.timestamp ? new Date(row.timestamp).toLocaleString() : '-'}</td>
+                        <td className="p-3 text-xs">{row.ip_address || '-'}</td>
+                        <td className="p-3 text-xs">{row.device_type || '-'}</td>
+                        <td className="p-3 text-xs">{row.os || '-'}</td>
+                        <td className="p-3 text-xs">{row.browser || '-'}</td>
+                        <td className="p-3 text-xs">{row.traffic_source || '-'}</td>
+                        <td className="p-3 text-xs">{row.referer || '-'}</td>
                       </tr>
                     ))}
                   </tbody>
