@@ -798,3 +798,289 @@ def export_link_clicks(short_code: str, db: Session = Depends(get_db)):
         "Content-Disposition": f"attachment; filename=clicks_{short_code}.csv"
     }
     return Response(content=csv_bytes, media_type="text/csv", headers=headers)
+
+@app.get("/api/workspaces")
+def get_workspaces(current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    memberships = db.query(models.WorkspaceMember).filter(models.WorkspaceMember.user_id == current_user.id).all()
+    workspace_ids = [m.workspace_id for m in memberships]
+    workspaces = db.query(models.Workspace).filter(models.Workspace.id.in_(workspace_ids)).all()
+    
+    result = []
+    for ws in workspaces:
+        # Tìm role của user trong workspace này
+        role = next((m.role_in_workspace for m in memberships if m.workspace_id == ws.id), "viewer")
+        result.append({
+            "id": ws.id,
+            "name": ws.name,
+            "role": role,
+            "created_at": ws.created_at.isoformat() if ws.created_at else None
+        })
+    return {"status": "success", "workspaces": result}
+
+@app.post("/api/workspaces", status_code=status.HTTP_201_CREATED)
+def create_workspace(payload: schemas.WorkspaceCreate, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    new_workspace = models.Workspace(name=payload.name, created_by=current_user.id)
+    db.add(new_workspace)
+    db.commit()
+    db.refresh(new_workspace)
+    
+    member_role = models.WorkspaceMember(workspace_id=new_workspace.id, user_id=current_user.id, role_in_workspace="owner")
+    db.add(member_role)
+    db.commit()
+    return {"status": "success", "message": "Tạo Không gian làm việc thành công!", "workspace_id": new_workspace.id}
+
+@app.post("/api/workspaces/{workspace_id}/invite")
+def invite_member(workspace_id: int, payload: schemas.WorkspaceInvite, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    checker = db.query(models.WorkspaceMember).filter(models.WorkspaceMember.workspace_id == workspace_id, models.WorkspaceMember.user_id == current_user.id).first()
+    if not checker or checker.role_in_workspace != "owner":
+        raise HTTPException(status_code=403, detail="Mời thành viên thất bại: Bạn không có quyền quản trị nhóm!")
+        
+    invited_user = db.query(models.User).filter(models.User.email == payload.email).first()
+    if not invited_user:
+        raise HTTPException(status_code=404, detail="Mời thành viên thất bại: Không tìm thấy tài khoản người dùng với email này!")
+        
+    already_member = db.query(models.WorkspaceMember).filter(models.WorkspaceMember.workspace_id == workspace_id, models.WorkspaceMember.user_id == invited_user.id).first()
+    if already_member:
+        raise HTTPException(status_code=400, detail="Mời thành viên thất bại: Người dùng này đã tham gia nhóm!")
+        
+    new_member = models.WorkspaceMember(workspace_id=workspace_id, user_id=invited_user.id, role_in_workspace=payload.role_in_workspace)
+    db.add(new_member)
+    db.commit()
+    return {"status": "success", "message": "Mời thành viên tham gia nhóm thành công!"}
+
+@app.get("/api/workspaces/{workspace_id}/links")
+def get_workspace_links(workspace_id: int, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    is_member = db.query(models.WorkspaceMember).filter(models.WorkspaceMember.workspace_id == workspace_id, models.WorkspaceMember.user_id == current_user.id).first()
+    if not is_member:
+        raise HTTPException(status_code=403, detail="Từ chối truy cập không gian!")
+    links = db.query(models.Link).filter(models.Link.workspace_id == workspace_id).all()
+    return {"status": "success", "links": links}
+
+@app.get("/api/workspaces/{workspace_id}/members")
+def get_workspace_members(workspace_id: int, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    is_member = db.query(models.WorkspaceMember).filter(
+        models.WorkspaceMember.workspace_id == workspace_id,
+        models.WorkspaceMember.user_id == current_user.id
+    ).first()
+    if not is_member:
+        raise HTTPException(status_code=403, detail="Từ chối truy cập thông tin nhóm!")
+        
+    members = db.query(models.WorkspaceMember, models.User).join(
+        models.User, models.WorkspaceMember.user_id == models.User.id
+    ).filter(models.WorkspaceMember.workspace_id == workspace_id).all()
+    
+    result = []
+    for member, user in members:
+        result.append({
+            "user_id": user.id,
+            "email": user.email,
+            "role_in_workspace": member.role_in_workspace
+        })
+    return {"status": "success", "members": result}
+
+@app.put("/api/workspaces/{workspace_id}/members/{user_id}")
+def update_workspace_member_role(
+    workspace_id: int,
+    user_id: int,
+    payload: schemas.WorkspaceMemberUpdate,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    # Kiểm tra xem current_user có phải là owner của không gian này không
+    checker = db.query(models.WorkspaceMember).filter(
+        models.WorkspaceMember.workspace_id == workspace_id,
+        models.WorkspaceMember.user_id == current_user.id
+    ).first()
+    if not checker or checker.role_in_workspace != "owner":
+        raise HTTPException(status_code=403, detail="Chỉ quản trị viên (owner) mới có quyền sửa vai trò!")
+
+    # Tìm thành viên cần sửa
+    target_member = db.query(models.WorkspaceMember).filter(
+        models.WorkspaceMember.workspace_id == workspace_id,
+        models.WorkspaceMember.user_id == user_id
+    ).first()
+    if not target_member:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thành viên này trong nhóm!")
+
+    if target_member.user_id == current_user.id:
+        raise HTTPException(status_code=400, detail="Bạn không thể tự sửa vai trò quản trị viên của chính mình!")
+
+    target_member.role_in_workspace = payload.role_in_workspace
+    db.commit()
+    return {"status": "success", "message": "Cập nhật vai trò thành công!"}
+
+@app.delete("/api/workspaces/{workspace_id}/members/{user_id}")
+def delete_workspace_member(
+    workspace_id: int,
+    user_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    # Kiểm tra xem current_user có phải là owner của không gian này không
+    checker = db.query(models.WorkspaceMember).filter(
+        models.WorkspaceMember.workspace_id == workspace_id,
+        models.WorkspaceMember.user_id == current_user.id
+    ).first()
+    if not checker or checker.role_in_workspace != "owner":
+        raise HTTPException(status_code=403, detail="Xóa người dùng thất bại: Bạn không có quyền quản trị!")
+
+    # Tìm thành viên cần xóa
+    target_member = db.query(models.WorkspaceMember).filter(
+        models.WorkspaceMember.workspace_id == workspace_id,
+        models.WorkspaceMember.user_id == user_id
+    ).first()
+    if not target_member:
+        raise HTTPException(status_code=404, detail="Xóa người dùng thất bại: Không tìm thấy thành viên trong nhóm!")
+
+    if target_member.user_id == current_user.id:
+        raise HTTPException(status_code=400, detail="Xóa người dùng thất bại: Bạn không thể tự xóa bản thân khỏi nhóm!")
+
+    db.delete(target_member)
+    db.commit()
+    return {"status": "success", "message": "Xóa người dùng khỏi nhóm thành công!"}
+
+@app.get("/api/all-links")
+def get_all_links(workspace_id: Optional[int] = None, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if workspace_id:
+        is_member = db.query(models.WorkspaceMember).filter(
+            models.WorkspaceMember.workspace_id == workspace_id,
+            models.WorkspaceMember.user_id == current_user.id
+        ).first()
+        if not is_member:
+            raise HTTPException(status_code=403, detail="Từ chối truy cập không gian!")
+        links = db.query(models.Link).filter(models.Link.workspace_id == workspace_id).order_by(models.Link.id.desc()).all()
+    else:
+        links = db.query(models.Link).filter(
+            models.Link.user_id == current_user.id,
+            models.Link.workspace_id == None
+        ).order_by(models.Link.id.desc()).all()
+
+    result = []
+    for link in links:
+        # Tính toán trạng thái hết hạn thực tế
+        computed_status = link.status
+        if link.status == "active" and link.expired_at and link.expired_at < datetime.utcnow():
+            computed_status = "expired"
+
+        click_count = db.query(models.ClickLog).filter(models.ClickLog.link_id == link.id).count()
+        result.append({
+          "short_code": link.short_code,
+          "name": link.name,
+          "original_url": link.original_url,
+          "status": computed_status,
+          "expired_at": link.expired_at.isoformat() if getattr(link, 'expired_at', None) else None,
+          "clicks": click_count,
+          "date": link.created_at.strftime('%d/%m/%Y') if hasattr(link, 'created_at') and link.created_at else "12/06/2026"
+        })
+    return result
+
+@app.patch("/api/links/{short_code}")
+def update_link(short_code: str, payload: schemas.LinkUpdate, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    link = db.query(models.Link).filter(models.Link.short_code == short_code).first()
+    if not link:
+        raise HTTPException(status_code=404, detail="Không tìm thấy link để cập nhật!")
+
+    # Tính toán trạng thái thực tế hiện tại
+    is_expired = link.status == "active" and link.expired_at and link.expired_at < datetime.utcnow()
+    if is_expired or link.status == "expired":
+        raise HTTPException(status_code=400, detail="Không được sửa liên kết đã kết thúc!")
+
+    # Nếu link đang chạy, chỉ cho phép chỉnh sửa thời gian kết thúc link
+    if link.status == "active":
+        if payload.name is not None and payload.name.strip() != (link.name or ""):
+            raise HTTPException(status_code=400, detail="Đối với liên kết đang hoạt động, chỉ được phép sửa thời gian kết thúc link!")
+        if payload.status is not None and payload.status != link.status:
+            raise HTTPException(status_code=400, detail="Đối với liên kết đang hoạt động, chỉ được phép sửa thời gian kết thúc link!")
+
+        if payload.expired_at is not None:
+            # Thời gian kết thúc phải lớn hơn ngày sửa (ngày hiện tại)
+            if payload.expired_at < datetime.utcnow():
+                raise HTTPException(status_code=400, detail="Thời gian kết thúc không được nhỏ hơn ngày hiện tại!")
+
+            # Lưu lại lịch sử chỉnh sửa
+            history = models.LinkEditHistory(
+                link_id=link.id,
+                old_expired_at=link.expired_at,
+                new_expired_at=payload.expired_at,
+                edited_by=current_user.id
+            )
+            db.add(history)
+            link.expired_at = payload.expired_at
+
+    # Đối với link đang dừng (paused), cho phép kích hoạt lại hoặc sửa expired_at
+    elif link.status == "paused":
+        if payload.name is not None:
+            link.name = payload.name.strip() or link.name
+        if payload.status is not None:
+            if payload.status not in ("active", "paused"):
+                raise HTTPException(status_code=400, detail="Trạng thái không hợp lệ.")
+            link.status = payload.status
+        if payload.expired_at is not None:
+            link.expired_at = payload.expired_at
+
+    db.commit()
+    db.refresh(link)
+    return {
+        "status": "success",
+        "message": "Cập nhật liên kết thành công!",
+        "link_info": {
+            "short_code": link.short_code,
+            "name": link.name,
+            "status": link.status,
+            "expired_at": link.expired_at.isoformat() if getattr(link, 'expired_at', None) else None,
+        }
+    }
+
+@app.put("/api/links/{short_code}/toggle")
+def toggle_link_status(short_code: str, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    link = db.query(models.Link).filter(models.Link.short_code == short_code).first()
+    if not link:
+        raise HTTPException(status_code=404, detail="Không tìm thấy liên kết!")
+
+    is_expired = link.status == "active" and link.expired_at and link.expired_at < datetime.utcnow()
+    if is_expired or link.status == "expired":
+        raise HTTPException(status_code=400, detail="Không thể thay đổi trạng thái của liên kết đã kết thúc chiến dịch!")
+
+    if link.status == "active":
+        link.status = "paused"
+        message = "Đã tạm dừng liên kết!"
+    else:
+        # Nếu đang kích hoạt lại, đảm bảo ngày hết hạn (nếu có) phải ở tương lai
+        if link.expired_at and link.expired_at < datetime.utcnow():
+            raise HTTPException(status_code=400, detail="Vui lòng cập nhật lại ngày hết hạn trước khi kích hoạt!")
+        link.status = "active"
+        message = "Đã kích hoạt liên kết hoạt động!"
+
+    db.commit()
+    return {"status": "success", "message": message, "new_status": link.status}
+
+@app.delete("/api/links/{short_code}")
+def delete_link(short_code: str, force: bool = False, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    link = db.query(models.Link).filter(models.Link.short_code == short_code).first()
+    if not link:
+        raise HTTPException(status_code=404, detail="Không tìm thấy liên kết cần xóa!")
+
+    # Quyền xóa tương tự
+    if link.workspace_id:
+        is_member = db.query(models.WorkspaceMember).filter(
+            models.WorkspaceMember.workspace_id == link.workspace_id,
+            models.WorkspaceMember.user_id == current_user.id
+        ).first()
+        if not is_member:
+            raise HTTPException(status_code=403, detail="Từ chối truy cập xóa liên kết này!")
+    else:
+        if link.user_id != current_user.id:
+            raise HTTPException(status_code=403, detail="Từ chối truy cập xóa liên kết này!")
+
+    # Tính toán xem link có đang chạy không
+    is_expired = link.status == "active" and link.expired_at and link.expired_at < datetime.utcnow()
+    
+    # Nếu link đang chạy (status == active và chưa hết hạn)
+    if link.status == "active" and not is_expired:
+        if not force:
+            raise HTTPException(status_code=400, detail="Link này đang chạy. Hãy kết thúc chiến dịch trước khi xóa!")
+
+    # Xóa
+    db.delete(link)
+    db.commit()
+    return {"status": "success", "message": "Xóa liên kết rút gọn thành công!"}
