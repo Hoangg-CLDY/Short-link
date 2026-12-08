@@ -1084,3 +1084,309 @@ def delete_link(short_code: str, force: bool = False, current_user: models.User 
     db.delete(link)
     db.commit()
     return {"status": "success", "message": "Xóa liên kết rút gọn thành công!"}
+
+# --- API QUÉT CẢNH BÁO TRAFFIC BẤT THƯỜNG (ANOMALY DETECTION - Fix ATTRIBUTE) ---
+@app.get("/api/system/alerts")
+def get_system_alerts(db: Session = Depends(get_db)):
+    five_minutes_ago = datetime.utcnow() - timedelta(minutes=5)
+    
+    # Tự động dò tìm cột thời gian thực tế trong database
+    time_column = models.ClickLog.id
+    if hasattr(models.ClickLog, 'clicked_at'):
+        time_column = models.ClickLog.clicked_at
+    elif hasattr(models.ClickLog, 'created_at'):
+        time_column = models.ClickLog.created_at
+
+    high_traffic_links = db.query(
+        models.ClickLog.link_id, func.count(models.ClickLog.id).label("click_count")
+    ).filter(time_column >= five_minutes_ago).group_by(models.ClickLog.link_id).all()
+    
+    alerts = []
+    for item in high_traffic_links:
+        if item.click_count > 30:
+            link_info = db.query(models.Link).filter(models.Link.id == item.link_id).first()
+            if link_info:
+                alerts.append({
+                    "type": "High Traffic",
+                    "short_code": link_info.short_code,
+                    "message": f"Đường dẫn /{link_info.short_code} nhận {item.click_count} click trong 5 phút."
+                })
+    return {"status": "success", "alerts": alerts}
+
+# --- API THỐNG KÊ TỔNG QUAN DASHBOARD VỚI BỘ LỌC ---
+@app.get("/api/dashboard/analytics")
+def get_dashboard_analytics(
+    link_id: Optional[int] = None,
+    range_type: str = "all", # today, month, year, custom
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    query = db.query(models.ClickLog)
+    
+    if link_id:
+        query = query.filter(models.ClickLog.link_id == link_id)
+        
+    now = datetime.utcnow()
+    if range_type == "today":
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        query = query.filter(models.ClickLog.created_at >= start)
+    elif range_type == "month":
+        start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        query = query.filter(models.ClickLog.created_at >= start)
+    elif range_type == "year":
+        start = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+        query = query.filter(models.ClickLog.created_at >= start)
+    elif range_type == "custom" and start_date and end_date:
+        try:
+            start = datetime.fromisoformat(start_date)
+            end = datetime.fromisoformat(end_date) + timedelta(days=1)
+            query = query.filter(models.ClickLog.created_at >= start, models.ClickLog.created_at < end)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Định dạng ngày không hợp lệ")
+
+    total_clicks = query.count()
+    
+    # Thống kê theo ngày để vẽ biểu đồ xu hướng
+    trend_stats = db.query(
+        func.strftime('%Y-%m-%d', models.ClickLog.created_at).label('day'),
+        func.count(models.ClickLog.id).label('count')
+    ).filter(models.ClickLog.id.in_(query.with_entities(models.ClickLog.id))) \
+     .group_by('day').order_by('day').all()
+
+    return {
+        "status": "success",
+        "total_clicks": total_clicks,
+        "trend": [{"date": item.day, "clicks": item.count} for item in trend_stats]
+    }
+
+# --- SYSTEM ADMIN API ENDPOINTS ---
+
+def check_admin(current_user: models.User = Depends(get_current_user)):
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Quyền truy cập bị từ chối! Chỉ dành cho Admin hệ thống.")
+    return current_user
+
+@app.get("/api/admin/users")
+def admin_get_users(current_user: models.User = Depends(check_admin), db: Session = Depends(get_db)):
+    users = db.query(models.User).order_by(models.User.id.desc()).all()
+    result = []
+    for user in users:
+        link_count = db.query(models.Link).filter(models.Link.user_id == user.id).count()
+        workspace_count = db.query(models.WorkspaceMember).filter(models.WorkspaceMember.user_id == user.id).count()
+        result.append({
+            "id": user.id,
+            "email": user.email,
+            "username": getattr(user, 'username', 'N/A'),
+            "role": user.role,
+            "created_at": user.created_at.strftime('%d/%m/%Y %H:%M') if user.created_at else None,
+            "link_count": link_count,
+            "workspace_count": workspace_count
+        })
+    return {"status": "success", "users": result}
+
+@app.get("/api/admin/links")
+def admin_get_links(current_user: models.User = Depends(check_admin), db: Session = Depends(get_db)):
+    links = db.query(models.Link).order_by(models.Link.id.desc()).all()
+    result = []
+    for link in links:
+        computed_status = link.status
+        if link.status == "active" and link.expired_at and link.expired_at < datetime.utcnow():
+            computed_status = "expired"
+
+        owner = db.query(models.User).filter(models.User.id == link.user_id).first()
+        owner_email = owner.email if owner else "System / Anonymous"
+
+        click_count = db.query(models.ClickLog).filter(models.ClickLog.link_id == link.id).count()
+        result.append({
+            "id": link.id,
+            "short_code": link.short_code,
+            "name": link.name,
+            "original_url": link.original_url,
+            "status": computed_status,
+            "clicks": click_count,
+            "owner_email": owner_email,
+            "created_at": link.created_at.strftime('%d/%m/%Y %H:%M') if link.created_at else None
+        })
+    return {"status": "success", "links": result}
+
+@app.get("/api/admin/workspaces")
+def admin_get_workspaces(current_user: models.User = Depends(check_admin), db: Session = Depends(get_db)):
+    workspaces = db.query(models.Workspace).order_by(models.Workspace.id.desc()).all()
+    result = []
+    for ws in workspaces:
+        owner = db.query(models.User).filter(models.User.id == ws.created_by).first()
+        owner_email = owner.email if owner else "System / Anonymous"
+        
+        member_count = db.query(models.WorkspaceMember).filter(models.WorkspaceMember.workspace_id == ws.id).count()
+        link_count = db.query(models.Link).filter(models.Link.workspace_id == ws.id).count()
+        result.append({
+            "id": ws.id,
+            "name": ws.name,
+            "owner_email": owner_email,
+            "member_count": member_count,
+            "link_count": link_count,
+            "created_at": ws.created_at.strftime('%d/%m/%Y %H:%M') if ws.created_at else None
+        })
+    return {"status": "success", "workspaces": result}
+
+# --- ADMIN CRUD - USERS ---
+
+@app.post("/api/admin/users")
+def admin_create_user(payload: schemas.AdminUserCreate, current_user: models.User = Depends(check_admin), db: Session = Depends(get_db)):
+    existing = db.query(models.User).filter(models.User.email == payload.email).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Email này đã được sử dụng!")
+    
+    hashed_pwd = utils.hash_password(payload.password)
+    new_user = models.User(email=payload.email, password_hash=hashed_pwd, role=payload.role)
+    if payload.username and hasattr(models.User, 'username'):
+        setattr(new_user, 'username', payload.username)
+        
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+    return {"status": "success", "message": "Tạo người dùng thành công!"}
+
+@app.put("/api/admin/users/{user_id}")
+def admin_update_user(user_id: int, payload: schemas.AdminUserUpdate, current_user: models.User = Depends(check_admin), db: Session = Depends(get_db)):
+    user = db.query(models.User).filter(models.User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Không tìm thấy người dùng!")
+    
+    if payload.username and hasattr(models.User, 'username'):
+        setattr(user, 'username', payload.username)
+    if payload.role:
+        user.role = payload.role
+    if payload.password:
+        user.password_hash = utils.hash_password(payload.password)
+        
+    db.commit()
+    return {"status": "success", "message": "Cập nhật người dùng thành công!"}
+
+@app.delete("/api/admin/users/{user_id}")
+def admin_delete_user(user_id: int, current_user: models.User = Depends(check_admin), db: Session = Depends(get_db)):
+    if user_id == current_user.id:
+        raise HTTPException(status_code=400, detail="Bạn không thể tự xóa tài khoản của chính mình!")
+        
+    user = db.query(models.User).filter(models.User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Không tìm thấy người dùng!")
+        
+    db.query(models.WorkspaceMember).filter(models.WorkspaceMember.user_id == user_id).delete()
+    db.query(models.Link).filter(models.Link.user_id == user_id).delete()
+    db.delete(user)
+    db.commit()
+    return {"status": "success", "message": "Xóa người dùng thành công!"}
+
+# --- ADMIN CRUD - LINKS ---
+
+@app.post("/api/admin/links")
+def admin_create_link(payload: schemas.AdminLinkCreate, current_user: models.User = Depends(check_admin), db: Session = Depends(get_db)):
+    owner_id = current_user.id
+    if payload.owner_email:
+        owner = db.query(models.User).filter(models.User.email == payload.owner_email).first()
+        if not owner:
+            raise HTTPException(status_code=404, detail="Không tìm thấy người dùng sở hữu link!")
+        owner_id = owner.id
+        
+    if payload.alias:
+        existing = db.query(models.Link).filter(models.Link.short_code == payload.alias).first()
+        if existing:
+            raise HTTPException(status_code=400, detail="Alias đã tồn tại!")
+        short_code = payload.alias
+    else:
+        while True:
+            short_code = utils.generate_short_code()
+            existing = db.query(models.Link).filter(models.Link.short_code == short_code).first()
+            if not existing:
+                break
+                
+    new_link = models.Link(
+        original_url=payload.url,
+        short_code=short_code,
+        name=payload.name,
+        user_id=owner_id,
+        expired_at=payload.expired_at,
+        status="active"
+    )
+    db.add(new_link)
+    db.commit()
+    return {"status": "success", "message": "Tạo liên kết thành công!"}
+
+@app.put("/api/admin/links/{link_id}")
+def admin_update_link(link_id: int, payload: schemas.AdminLinkUpdate, current_user: models.User = Depends(check_admin), db: Session = Depends(get_db)):
+    link = db.query(models.Link).filter(models.Link.id == link_id).first()
+    if not link:
+        raise HTTPException(status_code=404, detail="Không tìm thấy liên kết!")
+        
+    if payload.short_code:
+        if payload.short_code != link.short_code:
+            existing = db.query(models.Link).filter(models.Link.short_code == payload.short_code).first()
+            if existing:
+                raise HTTPException(status_code=400, detail="Alias này đã được sử dụng!")
+        link.short_code = payload.short_code
+        
+    if payload.name is not None:
+        link.name = payload.name
+    if payload.original_url:
+        link.original_url = payload.original_url
+    if payload.status:
+        link.status = payload.status
+    if payload.expired_at is not None:
+        link.expired_at = payload.expired_at
+        
+    db.commit()
+    return {"status": "success", "message": "Cập nhật liên kết thành công!"}
+
+@app.delete("/api/admin/links/{link_id}")
+def admin_delete_link(link_id: int, current_user: models.User = Depends(check_admin), db: Session = Depends(get_db)):
+    link = db.query(models.Link).filter(models.Link.id == link_id).first()
+    if not link:
+        raise HTTPException(status_code=404, detail="Không tìm thấy liên kết!")
+        
+    db.query(models.ClickLog).filter(models.ClickLog.link_id == link_id).delete()
+    db.query(models.LinkEditHistory).filter(models.LinkEditHistory.link_id == link_id).delete()
+    db.delete(link)
+    db.commit()
+    return {"status": "success", "message": "Xóa liên kết thành công!"}
+
+# --- ADMIN CRUD - WORKSPACES ---
+
+@app.post("/api/admin/workspaces")
+def admin_create_workspace(payload: schemas.AdminWorkspaceCreate, current_user: models.User = Depends(check_admin), db: Session = Depends(get_db)):
+    owner = db.query(models.User).filter(models.User.email == payload.owner_email).first()
+    if not owner:
+        raise HTTPException(status_code=404, detail="Không tìm thấy chủ sở hữu nhóm!")
+        
+    new_ws = models.Workspace(name=payload.name, created_by=owner.id)
+    db.add(new_ws)
+    db.commit()
+    db.refresh(new_ws)
+    
+    ws_member = models.WorkspaceMember(workspace_id=new_ws.id, user_id=owner.id, role_in_workspace="owner")
+    db.add(ws_member)
+    db.commit()
+    return {"status": "success", "message": "Tạo nhóm thành công!"}
+
+@app.put("/api/admin/workspaces/{workspace_id}")
+def admin_update_workspace(workspace_id: int, payload: schemas.AdminWorkspaceUpdate, current_user: models.User = Depends(check_admin), db: Session = Depends(get_db)):
+    ws = db.query(models.Workspace).filter(models.Workspace.id == workspace_id).first()
+    if not ws:
+        raise HTTPException(status_code=404, detail="Không tìm thấy nhóm!")
+        
+    ws.name = payload.name
+    db.commit()
+    return {"status": "success", "message": "Cập nhật nhóm thành công!"}
+
+@app.delete("/api/admin/workspaces/{workspace_id}")
+def admin_delete_workspace(workspace_id: int, current_user: models.User = Depends(check_admin), db: Session = Depends(get_db)):
+    ws = db.query(models.Workspace).filter(models.Workspace.id == workspace_id).first()
+    if not ws:
+        raise HTTPException(status_code=404, detail="Không tìm thấy nhóm!")
+        
+    db.query(models.WorkspaceMember).filter(models.WorkspaceMember.workspace_id == workspace_id).delete()
+    db.query(models.Link).filter(models.Link.workspace_id == workspace_id).delete()
+    db.delete(ws)
+    db.commit()
+    return {"status": "success", "message": "Xóa nhóm thành công!"}
