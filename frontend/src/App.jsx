@@ -321,6 +321,122 @@ export default function App() {
     }
   };
 
+  const handleRegister = async (e) => {
+    e.preventDefault();
+    if (password !== confirmPassword) {
+      showNotification('warning', '⚠️ Cảnh báo', t.passwordMismatch);
+      return;
+    }
+    try {
+      const response = await fetch(`${API_URL}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: username.trim(), email: email.trim(), password })
+      });
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', `✨ ${t.toastSuccess}`, data.message || t.registerSuccess);
+        setCurrentScreen('login');
+        setPassword('');
+        setConfirmPassword('');
+      } else {
+        showNotification('error', `❌ ${t.toastError}`, data.detail || t.registerFailed);
+      }
+    } catch (err) {
+      showNotification('error', `💥 ${t.toastError}`, t.connectBackend);
+    }
+  };
+
+  const handleForgotSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const emailVal = forgotEmail.trim();
+      const response = await fetch(`${API_URL}/api/auth/forgot`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: emailVal })
+      });
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', `✉️ ${t.toastSuccess}`, data.message || t.forgotSuccess);
+        setForgotEmail('');
+        setResetEmail(emailVal);
+        setCountdown(60);
+        if (data.otp) {
+          setOtp(data.otp);
+        }
+        setCurrentScreen('reset');
+      } else {
+        showNotification('error', `❌ Lỗi`, data.detail || 'Có lỗi xảy ra');
+      }
+    } catch (err) {
+      showNotification('error', `💥 Lỗi`, t.connectBackend);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (countdown > 0) return;
+    try {
+      const response = await fetch(`${API_URL}/api/auth/forgot`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: resetEmail })
+      });
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', `✉️ ${t.toastSuccess}`, data.message || t.forgotSuccess);
+        setCountdown(60);
+        if (data.otp) {
+          setOtp(data.otp);
+        }
+      } else {
+        showNotification('error', `❌ Lỗi`, data.detail || 'Có lỗi xảy ra');
+      }
+    } catch (err) {
+      showNotification('error', `💥 Lỗi`, t.connectBackend);
+    }
+  };
+
+  const handleResetSubmit = async (e) => {
+    e.preventDefault();
+    if (!resetEmail) {
+      showNotification('warning', '⚠️ Cảnh báo', 'Thiếu thông tin email');
+      return;
+    }
+    if (!otp) {
+      showNotification('warning', '⚠️ Cảnh báo', 'Vui lòng nhập mã OTP');
+      return;
+    }
+    if (resetPassword !== resetConfirmPassword) {
+      showNotification('warning', '⚠️ Cảnh báo', t.passwordMismatch);
+      return;
+    }
+    try {
+      const response = await fetch(`${API_URL}/api/auth/reset`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+          email: resetEmail, 
+          otp: otp.trim(), 
+          new_password: resetPassword 
+        })
+      });
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', `✅ ${t.toastSuccess}`, data.message || t.resetSuccess);
+        setResetPassword('');
+        setResetConfirmPassword('');
+        setOtp('');
+        setResetEmail('');
+        setCurrentScreen('login');
+      } else {
+        showNotification('error', `❌ Lỗi`, data.detail || 'Có lỗi xảy ra');
+      }
+    } catch (err) {
+      showNotification('error', `💥 ${t.toastError}`, t.connectBackend);
+    }
+  };
+
   const buildAnalyticsQuery = () => {
     const params = new URLSearchParams();
     if (filterMode) params.append('period', filterMode);
@@ -506,6 +622,117 @@ export default function App() {
             </div>
           </div>
 
+        </div>
+      )}
+
+      {currentScreen === 'register' && (
+        <div className="w-full min-h-screen flex items-center justify-center p-4">
+          <div className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-2xl w-[400px] p-8 shadow-2xl relative">
+            <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-[#00cec9] to-[#6c5ce7]"></div>
+            <div className="flex items-center justify-between gap-3 mb-6">
+              <div className="text-2xl font-extrabold text-[#e8e8f0] whitespace-nowrap shrink-0">{t.register}</div>
+              <div className="flex gap-2">
+                <select value={lang} onChange={(e) => updateLanguage(e.target.value)} className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] rounded-xl px-3 py-2 text-xs text-white outline-none cursor-pointer">
+                  <option value="vi">VN</option>
+                  <option value="en">EN</option>
+                </select>
+                <select value={theme} onChange={(e) => { setTheme(e.target.value); localStorage.setItem('theme', e.target.value); }} className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] rounded-xl px-3 py-2 text-xs text-white outline-none cursor-pointer">
+                  <option value="dark">{lang === 'vi' ? 'Tối' : 'Dark'}</option>
+                  <option value="light">{lang === 'vi' ? 'Sáng' : 'Light'}</option>
+                </select>
+              </div>
+            </div>
+            <form onSubmit={handleRegister} className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{t.username}</label>
+                <input required type="text" className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none font-mono" value={username} onChange={(e) => setUsername(e.target.value)} placeholder={t.username} />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{t.email}</label>
+                <input required type="email" className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none font-mono" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t.emailPlaceholder} />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{t.password}</label>
+                <div className="relative flex items-center">
+                  <input required type={showRegPassword ? 'text' : 'password'} className="w-full bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 pr-10 text-xs text-white outline-none" value={password} onChange={(e) => setPassword(e.target.value)} />
+                  <button type="button" className="absolute right-3 text-xs" onClick={() => setShowRegPassword(!showRegPassword)}>{showRegPassword ? '👁️' : '🙈'}</button>
+                </div>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{t.confirmPassword}</label>
+                <div className="relative flex items-center">
+                  <input required type={showRegConfirmPassword ? 'text' : 'password'} className="w-full bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 pr-10 text-xs text-white outline-none" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
+                  <button type="button" className="absolute right-3 text-xs" onClick={() => setShowRegConfirmPassword(!showRegConfirmPassword)}>{showRegConfirmPassword ? '👁️' : '🙈'}</button>
+                </div>
+              </div>
+              <button type="submit" className="bg-[#00cec9] text-[#0a0a0f] text-xs font-bold py-2.5 rounded-xl cursor-pointer">{t.registerSubmit}</button>
+            </form>
+            <div className="text-center text-xs text-[#7a7a9a] mt-5">{t.haveAccount} <span className="text-[#a29bfe] cursor-pointer hover:underline" onClick={() => setCurrentScreen('login')}>{t.login}</span></div>
+          </div>
+        </div>
+      )}
+
+      {currentScreen === 'forgot' && (
+        <div className="w-full min-h-screen flex items-center justify-center p-4">
+          <div className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-2xl w-[400px] p-8 shadow-2xl relative">
+            <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-[#fdcb6e] to-[#6c5ce7]"></div>
+            <div className="text-2xl font-extrabold text-[#e8e8f0] mb-6">{t.forgotTitle}</div>
+            <form onSubmit={handleForgotSubmit} className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{t.email}</label>
+                <input required type="email" className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder={t.emailPlaceholder} />
+              </div>
+              <button type="submit" className="bg-[#fdcb6e] text-[#0a0a0f] text-xs font-bold py-2.5 rounded-xl cursor-pointer">{t.forgotSubmit}</button>
+            </form>
+            <div className="text-center text-xs text-[#7a7a9a] mt-5"><button className="text-[#a29bfe] cursor-pointer hover:underline" onClick={() => setCurrentScreen('login')}>{t.backToLogin}</button></div>
+          </div>
+        </div>
+      )}
+
+      {currentScreen === 'reset' && (
+        <div className="w-full min-h-screen flex items-center justify-center p-4">
+          <div className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-2xl w-[400px] p-8 shadow-2xl relative">
+            <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-[#4ade80] to-[#60a5fa]"></div>
+            <div className="text-2xl font-extrabold text-[#e8e8f0] mb-6">{t.resetTitle}</div>
+            <form onSubmit={handleResetSubmit} className="flex flex-col gap-4">
+              <div className="rounded-xl bg-[#14141c] border border-[rgba(255,255,255,0.06)] p-4 text-[11px] text-[#7a7a9a]">
+                {lang === 'vi' 
+                  ? `Mã OTP đã được gửi đến email ${resetEmail}. Mã có hiệu lực trong 5 phút.` 
+                  : `OTP code sent to email ${resetEmail}. Valid for 5 minutes.`}
+              </div>
+              
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{lang === 'vi' ? 'Mã OTP (6 chữ số)' : 'OTP Code (6 digits)'}</label>
+                <div className="flex gap-2">
+                  <input required type="text" maxLength={6} className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none font-mono flex-1 text-center text-lg tracking-widest" value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} placeholder="123456" />
+                  
+                  <button 
+                    type="button" 
+                    disabled={countdown > 0} 
+                    onClick={handleResendOtp}
+                    className={`text-xs px-3 rounded-lg font-bold transition-all cursor-pointer ${countdown > 0 ? 'bg-[#18181f] text-[#7a7a9a] border border-[rgba(255,255,255,0.05)] cursor-not-allowed' : 'bg-[#6c5ce7] text-white hover:bg-[#5b4bc4]'}`}
+                  >
+                    {countdown > 0 
+                      ? (lang === 'vi' ? `Gửi lại (${countdown}s)` : `Resend (${countdown}s)`) 
+                      : (lang === 'vi' ? 'Gửi lại OTP' : 'Resend OTP')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{lang === 'vi' ? 'Mật khẩu mới' : 'New password'}</label>
+                <input required type={showRegPassword ? 'text' : 'password'} className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none" value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} />
+              </div>
+              
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{t.confirmPassword}</label>
+                <input required type={showRegConfirmPassword ? 'text' : 'password'} className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none" value={resetConfirmPassword} onChange={(e) => setResetConfirmPassword(e.target.value)} />
+              </div>
+
+              <button type="submit" className="bg-[#4ade80] text-[#0a0a0f] text-xs font-bold py-2.5 rounded-xl cursor-pointer">{t.resetSubmit}</button>
+            </form>
+            <div className="text-center text-xs text-[#7a7a9a] mt-5"><button className="text-[#a29bfe] cursor-pointer hover:underline" onClick={() => setCurrentScreen('login')}>{t.backToLogin}</button></div>
+          </div>
         </div>
       )}
 
