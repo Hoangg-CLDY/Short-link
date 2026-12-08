@@ -564,6 +564,111 @@ export default function App() {
     }
   };
 
+  const handleCreateWorkspace = async (e) => {
+    e.preventDefault();
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_URL}/api/workspaces`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ name: newWorkspaceName })
+      });
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', `✅ ${t.toastSuccess || 'Thành công'}`, data.message || 'Tạo nhóm làm việc thành công');
+        setIsWorkspaceCreateOpen(false);
+        setNewWorkspaceName('');
+        fetchWorkspaces();
+      } else {
+        if (response.status === 401) {
+          handleAuthExpiry();
+          return;
+        }
+        showNotification('error', `❌ ${t.toastError || 'Lỗi'}`, data.detail || 'Không thể tạo nhóm làm việc');
+      }
+    } catch (err) {
+      console.error(err);
+      showNotification('error', `💥 ${t.toastError || 'Lỗi'}`, t.connectBackend || 'Hỏng kết nối');
+    }
+  };
+
+  const handleInviteMember = async (e) => {
+    e.preventDefault();
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_URL}/api/workspaces/${selectedWorkspaceId}/invite`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ email: inviteEmail, role_in_workspace: inviteRole })
+      });
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', `✅ ${t.toastSuccess || 'Thành công'}`, data.message || 'Mời thành viên thành công');
+        setIsInviteOpen(false);
+        setInviteEmail('');
+      } else {
+        if (response.status === 401) {
+          handleAuthExpiry();
+          return;
+        }
+        showNotification('error', `❌ ${t.toastError || 'Lỗi'}`, data.detail || 'Không thể mời thành viên');
+      }
+    } catch (err) {
+      console.error(err);
+      showNotification('error', `💥 ${t.toastError || 'Lỗi'}`, t.connectBackend || 'Hỏng kết nối');
+    }
+  };
+
+  const fetchWorkspaceMembers = async (workspaceId) => {
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_URL}/api/workspaces/${workspaceId}/members`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setWorkspaceMembers(data.members || []);
+      } else {
+        if (response.status === 401) {
+          handleAuthExpiry();
+          return;
+        }
+        showNotification('error', '❌ Lỗi', 'Không thể lấy danh sách thành viên');
+      }
+    } catch (err) {
+      console.error(err);
+      showNotification('error', '💥 Lỗi', 'Hỏng kết nối.');
+    }
+  };
+
+  const fetchWorkspaceLinks = async (workspaceId) => {
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_URL}/api/all-links?workspace_id=${workspaceId}`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setWorkspaceLinks(data || []);
+      } else {
+        if (response.status === 401) {
+          handleAuthExpiry();
+          return;
+        }
+        showNotification('error', lang === 'vi' ? '❌ Lỗi' : '❌ Error', lang === 'vi' ? 'Không thể lấy danh sách liên kết.' : 'Unable to retrieve links.');
+      }
+    } catch (err) {
+      console.error(err);
+      showNotification('error', lang === 'vi' ? '💥 Lỗi' : '💥 Error', lang === 'vi' ? 'Hỏng kết nối.' : 'Connection failed.');
+    }
+  };
+
   const fetchAdminData = async () => {
     try {
       const token = localStorage.getItem('token');
@@ -590,6 +695,57 @@ export default function App() {
       }
     } catch (err) {
       console.error("Admin fetch error:", err);
+    }
+  };
+
+  const handleUpdateMemberRole = async (userId, newRole) => {
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) return;
+      
+      const response = await fetch(`${API_URL}/api/workspaces/${selectedWorkspaceId}/members/${userId}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ role_in_workspace: newRole })
+      });
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', '📋 Thành công', data.message);
+        fetchWorkspaceMembers(selectedWorkspaceId);
+      } else {
+        showNotification('error', '❌ Lỗi', data.detail);
+      }
+    } catch (err) {
+      console.error(err);
+      showNotification('error', '💥 Lỗi', 'Hỏng kết nối.');
+    }
+  };
+
+  const handleDeleteMember = async (userId) => {
+    if (!window.confirm(lang === 'vi' ? 'Bạn có chắc chắn muốn xóa thành viên này khỏi nhóm?' : 'Are you sure you want to remove this member?')) return;
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) return;
+      
+      const response = await fetch(`${API_URL}/api/workspaces/${selectedWorkspaceId}/members/${userId}`, {
+        method: 'DELETE',
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', '📋 Thành công', data.message);
+        fetchWorkspaceMembers(selectedWorkspaceId);
+      } else {
+        showNotification('error', '❌ Lỗi', data.detail);
+      }
+    } catch (err) {
+      console.error(err);
+      showNotification('error', '💥 Lỗi', 'Hỏng kết nối.');
     }
   };
 
@@ -1515,6 +1671,234 @@ export default function App() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {currentScreen === 'workspaces' && (
+        <div className="flex w-full min-h-screen text-[#e8e8f0]">
+          <aside className="w-[220px] bg-[#111118] border-r border-[rgba(255,255,255,0.07)] flex flex-col py-6 fixed top-0 left-0 bottom-0">
+            <div className="px-5 pb-7 flex items-center gap-2.5">
+              <div className="text-xl font-extrabold text-[#e8e8f0]">SLink<span className="text-[#a29bfe]">Track</span></div>
+            </div>
+            <div className="px-3 mb-1 flex-1">
+              <div className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs cursor-pointer ${currentScreen === 'dashboard' ? 'bg-[rgba(108,92,231,0.15)] text-[#a29bfe]' : 'text-[#7a7a9a] hover:bg-[#18181f]'}`} onClick={() => setCurrentScreen('dashboard')}>📊 {t.dashboardTitle}</div>
+              <div className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs cursor-pointer mt-1 ${currentScreen === 'workspaces' ? 'bg-[rgba(108,92,231,0.15)] text-[#a29bfe]' : 'text-[#7a7a9a] hover:bg-[#18181f]'}`} onClick={() => setCurrentScreen('workspaces')}>👥 {t.workspaces}</div>
+              {(userRole === 'admin' || username.toLowerCase().startsWith('admin')) && (
+                <div className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs cursor-pointer mt-1 ${currentScreen === 'admin' ? 'bg-[rgba(108,92,231,0.15)] text-[#a29bfe]' : 'text-[#7a7a9a] hover:bg-[#18181f]'}`} onClick={() => { fetchAdminData(); setCurrentScreen('admin'); }}>
+                  ⚙️ {lang === 'vi' ? 'Quản trị hệ thống' : 'System Admin'}
+                </div>
+              )}
+            </div>
+            <div className="px-5 pt-4 border-t border-[rgba(255,255,255,0.07)] flex justify-between items-center">
+              <div className="text-[11px] font-semibold truncate max-w-[80px]">{username}</div>
+              <button className="text-[10px] text-[#ff7675] cursor-pointer" onClick={() => { localStorage.clear(); setCurrentScreen('login'); }}>{t.logout}</button>
+            </div>
+          </aside>
+
+          <div className="ml-[220px] flex-1 flex flex-col">
+            <div className="bg-[#111118] border-b border-[rgba(255,255,255,0.07)] px-7 py-3.5 flex items-center justify-between sticky top-0">
+              <div className="text-sm font-bold">{t.workspaces}</div>
+              <div className="flex items-center gap-2">
+                <button className="bg-[#6c5ce7] text-white px-4 py-2 rounded-lg font-semibold text-xs cursor-pointer" onClick={() => setIsWorkspaceCreateOpen(true)}>{t.createWorkspace}</button>
+                <select value={lang} onChange={(e) => updateLanguage(e.target.value)} className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none cursor-pointer">
+                  <option value="vi">VN</option>
+                  <option value="en">EN</option>
+                </select>
+                <select value={theme} onChange={(e) => { setTheme(e.target.value); localStorage.setItem('theme', e.target.value); }} className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none cursor-pointer">
+                  <option value="dark">{lang === 'vi' ? 'Tối' : 'Dark'}</option>
+                  <option value="light">{lang === 'vi' ? 'Sáng' : 'Light'}</option>
+                </select>
+              </div>
+            </div>
+            
+            <div className="p-7">
+              <div className="grid grid-cols-3 gap-4">
+                {workspaces.map(ws => (
+                  <div key={ws.id} className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-xl p-5 relative">
+                    <div className="text-lg font-bold mb-1">{ws.name}</div>
+                    <div className="text-[11px] text-[#7a7a9a] mb-4">Role: <span className="text-[#a29bfe] uppercase">{ws.role}</span></div>
+                    <div className="flex gap-2 flex-wrap">
+                      <button className="text-xs bg-[#18181f] border border-[rgba(255,255,255,0.1)] px-3 py-1.5 rounded-lg text-[#a29bfe] cursor-pointer hover:bg-[rgba(255,255,255,0.03)] transition-colors" onClick={() => { setSelectedWorkspaceId(ws.id); setSelectedWorkspaceName(ws.name); fetchWorkspaceMembers(ws.id); setIsMembersListOpen(true); }}>
+                        {t.viewMembers}
+                      </button>
+                      <button className="text-xs bg-[rgba(0,206,201,0.15)] border border-[rgba(0,206,201,0.3)] px-3 py-1.5 rounded-lg text-[#00cec9] cursor-pointer hover:bg-[rgba(0,206,201,0.3)] transition-colors" onClick={() => { setSelectedWorkspaceId(ws.id); setSelectedWorkspaceName(ws.name); fetchWorkspaceLinks(ws.id); setIsWorkspaceLinksOpen(true); }}>
+                        🔗 {t.viewLinks}
+                      </button>
+                      {ws.role === 'owner' && (
+                        <button className="text-xs bg-[#6c5ce7] border border-transparent px-3 py-1.5 rounded-lg text-white cursor-pointer hover:bg-[#5b4bc4] transition-colors" onClick={() => { setSelectedWorkspaceId(ws.id); setIsInviteOpen(true); }}>
+                          {t.inviteMember}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                {workspaces.length === 0 && (
+                  <div className="col-span-3 text-sm text-[#7a7a9a] italic">
+                    {lang === 'vi' ? 'Bạn chưa tham gia không gian làm việc nào.' : 'You have not joined any workspaces.'}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL TẠO WORKSPACE MỚI */}
+      {isWorkspaceCreateOpen && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+          <div className="bg-[#111118] border border-[rgba(255,255,255,0.12)] rounded-2xl w-[400px] p-6">
+            <h3 className="text-base font-bold mb-4">👥 {t.createWorkspace}</h3>
+            <form onSubmit={handleCreateWorkspace} className="flex flex-col gap-4">
+              <input required type="text" className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2 text-xs text-white outline-none" value={newWorkspaceName} onChange={(e) => setNewWorkspaceName(e.target.value)} placeholder={t.workspaceName} />
+              <div className="flex justify-end gap-2"><button type="button" onClick={() => setIsWorkspaceCreateOpen(false)}>{t.cancel}</button><button type="submit" className="bg-[#6c5ce7] px-4 py-1.5 rounded-lg text-white text-xs">{t.createWorkspace}</button></div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL MỜI THÀNH VIÊN */}
+      {isInviteOpen && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+          <div className="bg-[#111118] border border-[rgba(255,255,255,0.12)] rounded-2xl w-[400px] p-6">
+            <h3 className="text-base font-bold mb-4">✉️ {t.inviteMember}</h3>
+            <form onSubmit={handleInviteMember} className="flex flex-col gap-4">
+              <input required type="email" className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2 text-xs text-white outline-none" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder={t.memberEmail} />
+              <select className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2 text-xs text-white outline-none" value={inviteRole} onChange={(e) => setInviteRole(e.target.value)}>
+                <option value="viewer">{lang === 'vi' ? 'Viewer (Chỉ xem)' : 'Viewer (Read-only)'}</option>
+                <option value="editor">{lang === 'vi' ? 'Editor (Chỉnh sửa)' : 'Editor (Read/Write)'}</option>
+                <option value="owner">{lang === 'vi' ? 'Owner (Quản trị)' : 'Owner (Admin)'}</option>
+              </select>
+              <div className="flex justify-end gap-2"><button type="button" onClick={() => setIsInviteOpen(false)}>{t.cancel}</button><button type="submit" className="bg-[#6c5ce7] px-4 py-1.5 rounded-lg text-white text-xs">{t.inviteMember}</button></div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL XEM THÀNH VIÊN */}
+      {isMembersListOpen && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+          <div className="bg-[#111118] border border-[rgba(255,255,255,0.12)] rounded-2xl w-[450px] p-6">
+            <h3 className="text-base font-bold mb-4 flex items-center justify-between">
+              <span>👥 {t.membersList} - {selectedWorkspaceName}</span>
+              <button className="text-sm font-normal text-[#7a7a9a]" onClick={() => setIsMembersListOpen(false)}>✕</button>
+            </h3>
+            
+            <div className="max-h-[300px] overflow-y-auto space-y-3 mb-4 pr-1">
+              {workspaceMembers.map((member, idx) => {
+                const currentWorkspaceRole = workspaces.find(ws => ws.id === selectedWorkspaceId)?.role;
+                const isCurrentUserOwner = currentWorkspaceRole === 'owner';
+                const isMemberOwner = member.role_in_workspace === 'owner';
+                
+                return (
+                  <div key={idx} className="flex justify-between items-center bg-[#18181f] p-3 rounded-lg border border-[rgba(255,255,255,0.05)]">
+                    <div className="flex flex-col gap-0.5 truncate max-w-[200px]">
+                      <div className="text-xs font-mono text-[#e8e8f0] truncate">
+                        {member.email}
+                      </div>
+                      {isMemberOwner && (
+                        <div className="text-[9px] font-bold text-[#ff7675] uppercase">{lang === 'vi' ? '👑 Quản trị viên (Owner)' : '👑 Workspace Owner'}</div>
+                      )}
+                    </div>
+                    
+                    <div className="flex items-center gap-2">
+                      {isCurrentUserOwner && !isMemberOwner ? (
+                        <>
+                          <select 
+                            value={member.role_in_workspace} 
+                            onChange={(e) => handleUpdateMemberRole(member.user_id, e.target.value)}
+                            className="bg-[#111118] border border-[rgba(255,255,255,0.1)] rounded px-1.5 py-0.5 text-[10px] text-white outline-none cursor-pointer"
+                          >
+                            <option value="editor">Editor</option>
+                            <option value="viewer">Viewer</option>
+                          </select>
+                          <button 
+                            onClick={() => handleDeleteMember(member.user_id)}
+                            className="text-[10px] bg-[rgba(255,118,117,0.15)] hover:bg-[rgba(255,118,117,0.3)] text-[#ff7675] px-2 py-0.5 rounded cursor-pointer transition-colors"
+                          >
+                            {lang === 'vi' ? 'Xóa' : 'Delete'}
+                          </button>
+                        </>
+                      ) : (
+                        <span className="text-[9px] uppercase font-bold px-2 py-0.5 rounded bg-[rgba(108,92,231,0.2)] text-[#a29bfe]">
+                          {member.role_in_workspace}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              {workspaceMembers.length === 0 && (
+                <div className="text-xs italic text-[#7a7a9a] text-center py-4">Chưa có thành viên nào.</div>
+              )}
+            </div>
+            
+            <div className="flex justify-end">
+              <button className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] px-4 py-1.5 rounded-lg text-xs text-[#a29bfe]" onClick={() => setIsMembersListOpen(false)}>
+                {t.close}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL XEM LIÊN KẾT TRONG WORKSPACE */}
+      {isWorkspaceLinksOpen && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50 animate-fade-in text-[#e8e8f0]">
+          <div className="bg-[#111118] border border-[rgba(255,255,255,0.12)] rounded-2xl w-[600px] p-6 flex flex-col max-h-[85vh] shadow-2xl">
+            <h3 className="text-base font-bold mb-4 flex items-center justify-between shrink-0">
+              <span>🔗 {t.workspaceLinksTitle} - {selectedWorkspaceName}</span>
+              <button className="text-sm font-normal text-[#7a7a9a] hover:text-white transition-colors cursor-pointer" onClick={() => setIsWorkspaceLinksOpen(false)}>✕</button>
+            </h3>
+
+            <div className="overflow-y-auto flex-1 space-y-3 mb-4 pr-1 min-h-[150px]">
+              {workspaceLinks.length > 0 ? (
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-[#18181f] text-[10px] text-[#7a7a9a] uppercase border-b border-[rgba(255,255,255,0.07)]">
+                      <th className="p-3">{t.tableShort}</th>
+                      <th className="p-3">{lang === 'vi' ? 'Liên kết gốc' : 'Destination URL'}</th>
+                      <th className="p-3 text-center">{t.tableClicks}</th>
+                      <th className="p-3">{lang === 'vi' ? 'Trạng thái' : 'Status'}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {workspaceLinks.map((link, idx) => (
+                      <tr key={idx} className="border-b border-[rgba(255,255,255,0.04)] text-xs hover:bg-[rgba(255,255,255,0.02)] transition-colors">
+                        <td className="p-3 font-mono text-[#a29bfe]">/{link.short_code}</td>
+                        <td className="p-3 max-w-[220px] truncate font-mono text-[#7a7a9a]" title={link.original_url}>{link.original_url}</td>
+                        <td className="p-3 text-center font-mono">{link.clicks}</td>
+                        <td className="p-3">
+                          {link.status === 'active' && (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-[rgba(85,239,196,0.15)] text-[#2ed573]">
+                              {lang === 'vi' ? 'Đang chạy' : 'Running'}
+                            </span>
+                          )}
+                          {link.status === 'paused' && (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-[rgba(253,203,110,0.15)] text-[#eccc68]">
+                              {lang === 'vi' ? 'Tạm dừng' : 'Paused'}
+                            </span>
+                          )}
+                          {link.status === 'expired' && (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-[rgba(255,118,117,0.15)] text-[#ff4757]">
+                              {lang === 'vi' ? 'Kết thúc' : 'Ended'}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div className="text-xs italic text-[#7a7a9a] text-center py-12">{t.noWorkspaceLinks}</div>
+              )}
+            </div>
+
+            <div className="flex justify-end shrink-0 pt-3 border-t border-[rgba(255,255,255,0.05)]">
+              <button className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] px-4 py-1.5 rounded-lg text-xs text-[#a29bfe] cursor-pointer hover:bg-[rgba(255,255,255,0.03)] transition-all" onClick={() => setIsWorkspaceLinksOpen(false)}>
+                {t.close}
+              </button>
+            </div>
           </div>
         </div>
       )}
