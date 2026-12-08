@@ -590,3 +590,211 @@ def verify_password_and_redirect(short_code: str, request: Request, password: st
         return HTMLResponse(content=get_password_prompt_html(short_code, error="Mật khẩu không chính xác! Vui lòng thử lại."), status_code=200)
 
     return perform_tracking_and_redirect(link, request, db)
+
+# --- API LẤY THỐNG KÊ ANALYTICS CHI TIẾT CỦA MỘT LINK ---
+@app.get("/api/analytics/{short_code}")
+def get_link_analytics(
+    short_code: str,
+    period: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    workspace_id: Optional[int] = None,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    # Xác định mốc thời gian lọc
+    now = datetime.utcnow()
+    filter_start = None
+    filter_end = None
+    
+    if period == "today":
+        filter_start = datetime(now.year, now.month, now.day)
+    elif period == "7days":
+        filter_start = now - timedelta(days=7)
+    elif period == "30days":
+        filter_start = now - timedelta(days=30)
+    elif period == "custom":
+        if start_date:
+            try:
+                filter_start = datetime.strptime(start_date, "%Y-%m-%d")
+            except ValueError:
+                pass
+        if end_date:
+            try:
+                filter_end = datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=1) - timedelta(seconds=1)
+            except ValueError:
+                pass
+
+    # Phân giải danh sách link_ids
+    if short_code == "all":
+        if workspace_id:
+            # Kiểm tra quyền xem workspace
+            is_member = db.query(models.WorkspaceMember).filter(
+                models.WorkspaceMember.workspace_id == workspace_id,
+                models.WorkspaceMember.user_id == current_user.id
+            ).first()
+            if not is_member:
+                raise HTTPException(status_code=403, detail="Từ chối truy cập không gian!")
+            links = db.query(models.Link).filter(models.Link.workspace_id == workspace_id).all()
+        else:
+            links = db.query(models.Link).filter(
+                models.Link.user_id == current_user.id,
+                models.Link.workspace_id == None
+            ).all()
+        link_ids = [l.id for l in links]
+    else:
+        link = db.query(models.Link).filter(models.Link.short_code == short_code).first()
+        if not link:
+            raise HTTPException(status_code=404, detail="Không tìm thấy đường dẫn để xem thống kê!")
+        
+        # Kiểm tra quyền xem link này
+        if link.workspace_id:
+            is_member = db.query(models.WorkspaceMember).filter(
+                models.WorkspaceMember.workspace_id == link.workspace_id,
+                models.WorkspaceMember.user_id == current_user.id
+            ).first()
+            if not is_member:
+                raise HTTPException(status_code=403, detail="Từ chối truy cập thống kê link này!")
+        else:
+            if link.user_id != current_user.id:
+                raise HTTPException(status_code=403, detail="Từ chối truy cập thống kê link này!")
+        link_ids = [link.id]
+
+    if not link_ids:
+        return {
+            "status": "success",
+            "link_info": {
+                "short_code": short_code,
+                "name": "Tất cả link" if short_code == "all" else "",
+                "original_url": ""
+            },
+            "summary": {
+                "total_clicks": 0
+            },
+            "charts": {
+                "devices": {},
+                "operating_systems": {},
+                "browsers": {},
+                "traffic_sources": {},
+                "clicks_over_time": {}
+            },
+            "click_rows": []
+        }
+
+    # Truy vấn dữ liệu click logs
+    query = db.query(models.ClickLog).filter(models.ClickLog.link_id.in_(link_ids))
+    if filter_start:
+        query = query.filter(models.ClickLog.created_at >= filter_start)
+    if filter_end:
+        query = query.filter(models.ClickLog.created_at <= filter_end)
+        
+    click_logs = query.order_by(models.ClickLog.created_at.desc()).all()
+    total_clicks = len(click_logs)
+
+    # Thống kê phân loại và theo thời gian (clicks_over_time)
+    device_stats = {}
+    os_stats = {}
+    browser_stats = {}
+    source_stats = {}
+    clicks_over_time = {}
+
+    for click in click_logs:
+        device = click.device_type or "Unknown"
+        device_stats[device] = device_stats.get(device, 0) + 1
+        
+        os = click.os or "Unknown"
+        os_stats[os] = os_stats.get(os, 0) + 1
+        
+        browser = click.browser or "Unknown"
+        browser_stats[browser] = browser_stats.get(browser, 0) + 1
+        
+        source = click.traffic_source or "Direct (Trực tiếp)"
+        source_stats[source] = source_stats.get(source, 0) + 1
+        
+        if click.created_at:
+            date_str = click.created_at.strftime("%Y-%m-%d")
+            clicks_over_time[date_str] = clicks_over_time.get(date_str, 0) + 1
+
+    sorted_clicks_over_time = dict(sorted(clicks_over_time.items()))
+
+    click_rows = [
+        {
+            "timestamp": click.created_at.isoformat() if getattr(click, 'created_at', None) else None,
+            "ip_address": click.ip_address,
+            "country": click.country,
+            "city": click.city,
+            "device_type": click.device_type,
+            "os": click.os,
+            "browser": click.browser,
+            "traffic_source": click.traffic_source,
+            "referer": click.referer,
+        }
+        for click in click_logs[:100]
+    ]
+
+    link_name = "Tất cả link" if short_code == "all" else (link.name if 'link' in locals() and link else "")
+    original_url = "" if short_code == "all" else (link.original_url if 'link' in locals() and link else "")
+
+    # Lấy lịch sử chỉnh sửa nếu có
+    edit_history_list = []
+    if short_code != "all" and 'link' in locals() and link:
+        histories = db.query(models.LinkEditHistory).filter(models.LinkEditHistory.link_id == link.id).order_by(models.LinkEditHistory.edited_at.desc()).all()
+        for h in histories:
+            editor = db.query(models.User).filter(models.User.id == h.edited_by).first()
+            edit_history_list.append({
+                "old_expired_at": h.old_expired_at.strftime('%d/%m/%Y %H:%M') if h.old_expired_at else "Vô thời hạn",
+                "new_expired_at": h.new_expired_at.strftime('%d/%m/%Y %H:%M') if h.new_expired_at else "Vô thời hạn",
+                "edited_at": h.edited_at.strftime('%d/%m/%Y %H:%M') if h.edited_at else None,
+                "edited_by": editor.email if editor else "Hệ thống"
+            })
+
+    return {
+        "status": "success",
+        "link_info": {
+            "short_code": short_code,
+            "name": link_name,
+            "original_url": original_url
+        },
+        "summary": {
+            "total_clicks": total_clicks
+        },
+        "charts": {
+            "devices": device_stats,
+            "operating_systems": os_stats,
+            "browsers": browser_stats,
+            "traffic_sources": source_stats,
+            "clicks_over_time": sorted_clicks_over_time
+        },
+        "click_rows": click_rows,
+        "edit_history": edit_history_list
+    }
+
+@app.get("/api/analytics/{short_code}/export")
+def export_link_clicks(short_code: str, db: Session = Depends(get_db)):
+    link = db.query(models.Link).filter(models.Link.short_code == short_code).first()
+    if not link:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đường dẫn để xuất dữ liệu!")
+
+    click_logs = db.query(models.ClickLog).filter(models.ClickLog.link_id == link.id).order_by(models.ClickLog.created_at.desc() if hasattr(models.ClickLog, 'created_at') else models.ClickLog.id.desc()).all()
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["Timestamp", "IP Address", "Country", "City", "Device Type", "OS", "Browser", "Traffic Source", "Referer"])
+    for click in click_logs:
+        writer.writerow([
+            click.created_at.isoformat() if getattr(click, 'created_at', None) else "",
+            click.ip_address,
+            click.country,
+            click.city,
+            click.device_type,
+            click.os,
+            click.browser,
+            click.traffic_source,
+            click.referer,
+        ])
+
+    csv_bytes = output.getvalue().encode("utf-8")
+    headers = {
+        "Content-Disposition": f"attachment; filename=clicks_{short_code}.csv"
+    }
+    return Response(content=csv_bytes, media_type="text/csv", headers=headers)
