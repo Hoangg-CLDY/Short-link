@@ -732,6 +732,44 @@ export default function App() {
     }
   };
 
+  const handleCreateLink = async (e) => {
+    e.preventDefault();
+    try {
+      const token = localStorage.getItem('token');
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+      const response = await fetch(`${API_URL}/api/shorten`, {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify({
+          url: longUrl,
+          name: linkName || null,
+          alias: customAlias || null,
+          domain: customDomain || null,
+          params: linkParams || null,
+          workspace_id: selectedWorkspaceForLink ? parseInt(selectedWorkspaceForLink) : null,
+          expired_at: expiredAt ? new Date(expiredAt).toISOString() : null,
+          password: linkPassword || null
+        })
+      });
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', '✨ Thành công', data.message || 'Tạo liên kết rút gọn thành công!');
+        setCreatedShortUrl(data.short_url || `${API_URL}/${data.short_code}`);
+        setSelectedShortCode(data.short_code);
+        setIsSuccessOpen(true);
+        setIsCreateOpen(false);
+        setLongUrl(''); setLinkName(''); setCustomAlias(''); setCustomDomain(''); setLinkParams(''); setExpiredAt(''); setLinkPassword('');
+        fetchAllLinks();
+        fetchLinkAnalytics(data.short_code);
+      } else {
+        showNotification('error', '❌ Lỗi', data.detail);
+      }
+    } catch (err) { showNotification('error', '💥 Lỗi', 'Hỏng kết nối.'); }
+  };
+
   const renderChartSVG = () => {
     let data = [0, 0];
     let labels = ['', ''];
@@ -1217,6 +1255,128 @@ export default function App() {
                 </table>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL TẠO LINK MỚI */}
+      {isCreateOpen && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+          <div className="bg-[#111118] border border-[rgba(255,255,255,0.12)] rounded-2xl w-[520px] p-6">
+            <h3 className="text-base font-bold mb-4">⚡ {t.createLink}</h3>
+            <form onSubmit={handleCreateLink} className="flex flex-col gap-4">
+              <input required type="url" className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2 text-xs text-white font-mono outline-none" value={longUrl} onChange={(e) => setLongUrl(e.target.value)} placeholder={t.longUrlPlaceholder} />
+              <input type="text" className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2 text-xs text-white font-mono outline-none" value={linkName} onChange={(e) => setLinkName(e.target.value)} placeholder={t.linkNameLabel} />
+              <input type="text" className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2 text-xs text-white font-mono outline-none" value={customAlias} onChange={(e) => setCustomAlias(e.target.value)} placeholder={t.customAliasPlaceholder} />
+              <input type="text" className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2 text-xs text-white font-mono outline-none" value={customDomain} onChange={(e) => setCustomDomain(e.target.value)} placeholder={t.domainPlaceholder} />
+              <input type="text" className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2 text-xs text-white font-mono outline-none" value={linkParams} onChange={(e) => setLinkParams(e.target.value)} placeholder={t.paramsPlaceholder} />
+              <input type="password" className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2 text-xs text-white font-mono outline-none" value={linkPassword} onChange={(e) => setLinkPassword(e.target.value)} placeholder={lang === 'vi' ? 'Mật khẩu bảo vệ (Không bắt buộc)' : 'Protection password (Optional)'} />
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase px-1">{lang === 'vi' ? 'Ngày hết hạn (Không bắt buộc)' : 'Expiration date (Optional)'}</label>
+                <input 
+                  type="datetime-local" 
+                  onClick={(e) => { try { e.target.showPicker(); } catch (err) {} }}
+                  onFocus={(e) => { try { e.target.showPicker(); } catch (err) {} }}
+                  className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2 text-xs text-white font-mono outline-none cursor-pointer" 
+                  value={expiredAt} 
+                  onChange={(e) => setExpiredAt(e.target.value)} 
+                />
+              </div>
+              <select className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2 text-xs text-white outline-none" value={selectedWorkspaceForLink} onChange={(e) => setSelectedWorkspaceForLink(e.target.value)}>
+                <option value="">-- {lang === 'vi' ? 'Cá nhân' : 'Personal'} --</option>
+                {workspaces.map(ws => <option key={ws.id} value={ws.id}>{ws.name}</option>)}
+              </select>
+              <div className="flex justify-end gap-2"><button type="button" onClick={() => setIsCreateOpen(false)}>{t.cancel}</button><button type="submit" className="bg-[#6c5ce7] px-4 py-1.5 rounded-lg text-white text-xs">{t.createLink}</button></div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL THÀNH CÔNG */}
+      {isSuccessOpen && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+          <div className="bg-[#111118] border border-[#55efc4] rounded-2xl w-[400px] p-6 flex flex-col items-center gap-4">
+            <div className="text-sm font-bold text-[#55efc4]">✓ {t.createSuccess || 'Created successfully!'}</div>
+            <div className="bg-white p-2 rounded-lg"><img src={`${API_URL}/api/qrcode/${selectedShortCode}`} alt="QR" className="w-[120px] h-[120px]" /></div>
+            <div className="w-full flex items-center bg-[#18181f] p-1.5 rounded-lg border border-[rgba(255,255,255,0.1)]">
+              <input readOnly type="text" className="bg-transparent text-xs text-[#a29bfe] font-mono flex-1 px-2 outline-none" value={createdShortUrl} />
+              <button className="bg-[#6c5ce7] px-3 py-1 rounded text-xs text-white font-semibold cursor-pointer" onClick={() => { navigator.clipboard.writeText(createdShortUrl); showNotification('success', '📋 Thành Công', t.linkCopied); }}>{t.copy}</button>
+            </div>
+            <button className="w-full bg-[#18181f] text-xs py-2 rounded-lg text-[#7a7a9a]" onClick={() => { setIsSuccessOpen(false); setCreatedShortUrl(''); }}>{t.close}</button>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL XEM QR ĐỘC LẬP */}
+      {isQrOpen && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+          <div className="bg-[#111118] border border-[rgba(255,255,255,0.12)] rounded-2xl w-[340px] p-6 flex flex-col items-center gap-4">
+            <div className="w-full flex justify-between items-center"><span className="text-xs font-bold">{t.qrTitle}</span><button onClick={() => setIsQrOpen(false)}>✕</button></div>
+            <div className="bg-white p-3 rounded-xl"><img src={`${API_URL}/api/qrcode/${selectedShortCode}`} alt="QR" className="w-[150px] h-[150px]" /></div>
+            <div className="text-xs font-mono bg-[#18181f] py-1 px-3 border border-[rgba(255,255,255,0.05)] rounded">localhost:8000/{selectedShortCode}</div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL CHỈNH SỬA LINK */}
+      {isEditModalOpen && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+          <div className="bg-[#111118] border border-[rgba(255,255,255,0.12)] rounded-2xl w-[400px] p-6 shadow-2xl">
+            <h3 className="text-base font-bold mb-4 flex items-center justify-between">
+              <span>✏️ {lang === 'vi' ? 'Chỉnh sửa liên kết' : 'Edit Link'}</span>
+              <button className="text-sm font-normal text-[#7a7a9a] cursor-pointer" onClick={() => setIsEditModalOpen(false)}>✕</button>
+            </h3>
+            
+            <form onSubmit={handleEditSubmit} className="flex flex-col gap-4">
+              {editLinkStatus === 'paused' && (
+                <div className="flex flex-col gap-1">
+                  <label className="text-[10px] font-bold text-[#7a7a9a] uppercase px-1">
+                    {lang === 'vi' ? 'Tên liên kết (Có thể sửa khi đang tạm dừng)' : 'Link Name (Editable when paused)'}
+                  </label>
+                  <input 
+                    type="text" 
+                    className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none" 
+                    value={editLinkName} 
+                    onChange={(e) => setEditLinkName(e.target.value)} 
+                    placeholder={lang === 'vi' ? 'Tên liên kết...' : 'Link name...'} 
+                  />
+                </div>
+              )}
+              
+              {editLinkStatus === 'active' && (
+                <div className="rounded-lg bg-[rgba(108,92,231,0.1)] border border-[rgba(108,92,231,0.2)] p-3 text-[11px] text-[#a29bfe]">
+                  💡 {lang === 'vi' 
+                    ? 'Liên kết đang hoạt động: Bạn chỉ được phép thay đổi thời gian kết thúc chiến dịch.' 
+                    : 'Link is active: You are only allowed to modify the expiration date.'}
+                </div>
+              )}
+
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase px-1">
+                  {lang === 'vi' ? 'Thời gian kết thúc (Không được nhỏ hơn ngày sửa)' : 'Expiration date (Must not be in past)'}
+                </label>
+                <input 
+                  type="datetime-local" 
+                  onClick={(e) => { try { e.target.showPicker(); } catch (err) {} }}
+                  onFocus={(e) => { try { e.target.showPicker(); } catch (err) {} }}
+                  className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white font-mono outline-none cursor-pointer" 
+                  value={editExpiredAt} 
+                  onChange={(e) => setEditExpiredAt(e.target.value)} 
+                />
+                <span className="text-[9px] text-[#7a7a9a] px-1 mt-0.5">
+                  {lang === 'vi' ? '* Xóa trống ngày nếu muốn chạy vô thời hạn' : '* Leave blank for unlimited duration'}
+                </span>
+              </div>
+
+              <div className="flex justify-end gap-2 mt-2">
+                <button type="button" onClick={() => setIsEditModalOpen(false)} className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] px-4 py-1.5 rounded-lg text-xs text-[#7a7a9a] cursor-pointer">
+                  {t.cancel}
+                </button>
+                <button type="submit" className="bg-[#6c5ce7] px-4 py-1.5 rounded-lg text-white text-xs font-semibold cursor-pointer">
+                  {lang === 'vi' ? 'Cập nhật' : 'Update'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
