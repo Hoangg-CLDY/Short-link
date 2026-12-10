@@ -100,6 +100,26 @@ def get_current_user_optional(request: Request, db: Session = Depends(get_db)):
     except Exception:
         return None
 
+# Vai trò trong nhóm được phép tạo/sửa/xóa liên kết (viewer chỉ được xem)
+WORKSPACE_WRITE_ROLES = ("owner", "editor")
+
+def require_workspace_writer(workspace_id: int, user: models.User, db: Session):
+    member = db.query(models.WorkspaceMember).filter(
+        models.WorkspaceMember.workspace_id == workspace_id,
+        models.WorkspaceMember.user_id == user.id
+    ).first()
+    if not member:
+        raise HTTPException(status_code=403, detail="Bạn không phải thành viên của nhóm này!")
+    if member.role_in_workspace not in WORKSPACE_WRITE_ROLES:
+        raise HTTPException(status_code=403, detail="Vai trò Viewer chỉ được xem, không được thay đổi liên kết của nhóm!")
+
+def require_link_writer(link: models.Link, user: models.User, db: Session):
+    # Link của nhóm: cần là owner/editor của nhóm. Link cá nhân: chỉ người tạo.
+    if link.workspace_id:
+        require_workspace_writer(link.workspace_id, user, db)
+    elif link.user_id != user.id:
+        raise HTTPException(status_code=403, detail="Bạn không có quyền thay đổi liên kết này!")
+
 @app.get("/")
 def read_root():
     return {"message": "Backend đã sẵn sàng cho các API chức năng!"}
@@ -265,6 +285,11 @@ def reset_password(payload: schemas.ResetPassword, db: Session = Depends(get_db)
 # --- API TẠO ĐƯỜNG DẪN RÚT GỌN MỚI ---
 @app.post("/api/shorten")
 def shorten_url(payload: schemas.ShortenRequest, current_user: Optional[models.User] = Depends(get_current_user_optional), db: Session = Depends(get_db)):
+    if getattr(payload, 'workspace_id', None):
+        if not current_user:
+            raise HTTPException(status_code=401, detail="Vui lòng đăng nhập để tạo liên kết trong nhóm!")
+        require_workspace_writer(payload.workspace_id, current_user, db)
+
     if payload.alias:
         existing = db.query(models.Link).filter(models.Link.short_code == payload.alias).first()
         if existing:
@@ -967,6 +992,7 @@ def update_link(short_code: str, payload: schemas.LinkUpdate, current_user: mode
     link = db.query(models.Link).filter(models.Link.short_code == short_code).first()
     if not link:
         raise HTTPException(status_code=404, detail="Không tìm thấy link để cập nhật!")
+    require_link_writer(link, current_user, db)
 
     # Tính toán trạng thái thực tế hiện tại
     is_expired = link.status == "active" and link.expired_at and link.expired_at < datetime.utcnow()
@@ -1024,6 +1050,7 @@ def toggle_link_status(short_code: str, current_user: models.User = Depends(get_
     link = db.query(models.Link).filter(models.Link.short_code == short_code).first()
     if not link:
         raise HTTPException(status_code=404, detail="Không tìm thấy liên kết!")
+    require_link_writer(link, current_user, db)
 
     is_expired = link.status == "active" and link.expired_at and link.expired_at < datetime.utcnow()
     if is_expired or link.status == "expired":
@@ -1048,17 +1075,7 @@ def delete_link(short_code: str, force: bool = False, current_user: models.User 
     if not link:
         raise HTTPException(status_code=404, detail="Không tìm thấy liên kết cần xóa!")
 
-    # Quyền xóa tương tự
-    if link.workspace_id:
-        is_member = db.query(models.WorkspaceMember).filter(
-            models.WorkspaceMember.workspace_id == link.workspace_id,
-            models.WorkspaceMember.user_id == current_user.id
-        ).first()
-        if not is_member:
-            raise HTTPException(status_code=403, detail="Từ chối truy cập xóa liên kết này!")
-    else:
-        if link.user_id != current_user.id:
-            raise HTTPException(status_code=403, detail="Từ chối truy cập xóa liên kết này!")
+    require_link_writer(link, current_user, db)
 
     # Tính toán xem link có đang chạy không
     is_expired = link.status == "active" and link.expired_at and link.expired_at < datetime.utcnow()
