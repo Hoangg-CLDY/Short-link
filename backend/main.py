@@ -67,16 +67,12 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
-        print(f"Token: {token}")
         payload = jwt.decode(token, utils.SECRET_KEY, algorithms=[utils.ALGORITHM])
-        print(f"Payload: {payload}")
         user_id: int = payload.get("user_id")
-        print(f"User ID: {user_id}")
         if user_id is None:
             raise credentials_exception
-        
+
         user = db.query(models.User).filter(models.User.id == user_id).first()
-        print(f"User: {user}")
         if user is None:
             raise credentials_exception
         return user
@@ -159,7 +155,6 @@ def login(username: str = Form(...), password: str = Form(...), db: Session = De
     access_token = utils.create_access_token(
         data={"user_id": user.id, "email": user_email, "role": user.role if hasattr(user, 'role') else "user"}
     )
-    print(f"Generated Token: {access_token}")
     return {
         "status": "success",
         "message": "Đăng nhập thành công!",
@@ -221,8 +216,6 @@ def forgot_password(payload: schemas.ForgotPassword, db: Session = Depends(get_d
     user.reset_otp_expires_at = datetime.utcnow() + timedelta(minutes=5)
     db.commit()
 
-    email_sent = True
-    error_msg = ""
     try:
         email_body = (
             f"Xin chào,\n\n"
@@ -239,20 +232,15 @@ def forgot_password(payload: schemas.ForgotPassword, db: Session = Depends(get_d
             to_email=user.email
         )
     except Exception as err:
-        email_sent = False
-        error_msg = str(err)
-        print(f"SMTP Error occurred (OTP generated: {otp}): {err}")
+        # Không tiết lộ lỗi gửi mail hay mã OTP cho phía client
+        print(f"SMTP error while sending the password reset OTP: {err}")
 
-    if email_sent:
-        response = {"status": "success", "message": "Đã gửi mã OTP đặt lại mật khẩu. Vui lòng kiểm tra hộp thư."}
-    else:
-        response = {
-            "status": "success", 
-            "message": f"Đã tạo OTP thành công nhưng không thể gửi email do lỗi SMTP. Dùng mã OTP: {otp} để đặt lại mật khẩu."
-        }
-    
-    # Luôn luôn trả về OTP trong payload phản hồi để hỗ trợ môi trường chạy thử (dev/test)
-    response["otp"] = otp
+    # Cùng một thông báo cho mọi trường hợp để không lộ email nào đã đăng ký
+    response = {"status": "success", "message": "Nếu tài khoản tồn tại, mã OTP đặt lại mật khẩu đã được gửi."}
+
+    # Chỉ trả OTP trong phản hồi khi bật cờ dev SEND_RESET_LINK_IN_RESPONSE (mặc định tắt)
+    if utils.SEND_RESET_LINK_IN_RESPONSE:
+        response["otp"] = otp
     return response
 
 
