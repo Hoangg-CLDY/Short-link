@@ -5,19 +5,20 @@ from datetime import datetime, timedelta
 import jwt
 import io
 import qrcode
-import os
 import ssl
 import smtplib
 from email.message import EmailMessage
 
-# SMTP / email cấu hình
-SMTP_SERVER = os.getenv("SMTP_SERVER", "smtp.gmail.com")
-SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
-SMTP_USERNAME = os.getenv("SMTP_USERNAME", "")
-SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
-EMAIL_FROM = os.getenv("EMAIL_FROM", "no-reply@slinktrack.local")
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
-SEND_RESET_LINK_IN_RESPONSE = os.getenv("SEND_RESET_LINK_IN_RESPONSE", "false").lower() in ("1", "true", "yes")
+import config
+
+# SMTP / email cấu hình (xem config.py)
+SMTP_SERVER = config.SMTP_SERVER
+SMTP_PORT = config.SMTP_PORT
+SMTP_USERNAME = config.SMTP_USERNAME
+SMTP_PASSWORD = config.SMTP_PASSWORD
+EMAIL_FROM = config.EMAIL_FROM
+FRONTEND_URL = config.FRONTEND_URL
+SEND_RESET_LINK_IN_RESPONSE = config.SEND_RESET_LINK_IN_RESPONSE
 
 # 1. Hàm sinh mã rút gọn ngẫu nhiên (6 ký tự) nếu người dùng không điền alias
 def generate_short_code(length: int = 6) -> str:
@@ -34,10 +35,10 @@ def hash_password(password: str) -> str:
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     return bcrypt.checkpw(plain_password.encode('utf-8'), hashed_password.encode('utf-8'))
 
-# Cấu hình chuỗi khóa bí mật để ký token
-SECRET_KEY = "Sieu_Mat_Khau_Do_An_Tot_Nghiep_2026"
+# Khóa bí mật để ký token, lấy từ biến môi trường SECRET_KEY
+SECRET_KEY = config.SECRET_KEY
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 # Token có hiệu lực trong 60 phút
+ACCESS_TOKEN_EXPIRE_MINUTES = config.ACCESS_TOKEN_EXPIRE_MINUTES
 
 # 4. Hàm tạo mã JWT Token khi người dùng nhập đúng tài khoản
 def create_access_token(data: dict) -> str:
@@ -80,7 +81,7 @@ def send_email(subject: str, body: str, to_email: str, from_email: str = None) -
 
 # 5. Hàm tạo mã QR Code dưới dạng luồng dữ liệu Bytes (Mới bổ sung)
 def generate_qrcode_stream(short_code: str) -> io.BytesIO:
-    short_url = f"http://localhost:8000/{short_code}"
+    short_url = f"{config.PUBLIC_BASE_URL}/{short_code}"
     
     qr = qrcode.QRCode(version=1, box_size=10, border=4)
     qr.add_data(short_url)

@@ -12,8 +12,11 @@ import jwt
 import csv
 import io
 
-import models, schemas, utils
+import config, models, schemas, utils
 from database import engine, get_db, SessionLocal
+
+for warning in config.warnings():
+    print(f"WARNING: {warning}")
 
 # Tự động khởi tạo cấu trúc bảng trong cơ sở dữ liệu SQLite nếu chưa có
 models.Base.metadata.create_all(bind=engine)
@@ -27,13 +30,13 @@ for alter_sql in [
     except OperationalError:
         pass
 
-# Tự động khởi tạo tài khoản Admin cố định
+# Tự động khởi tạo tài khoản Admin (ADMIN_EMAIL / ADMIN_PASSWORD) nếu chưa có
 db_init = SessionLocal()
 try:
-    admin_email = "adminslt@gmail.com"
+    admin_email = config.ADMIN_EMAIL
     admin_user = db_init.query(models.User).filter(models.User.email == admin_email).first()
     if not admin_user:
-        hashed_pwd = utils.hash_password("123456")
+        hashed_pwd = utils.hash_password(config.ADMIN_PASSWORD)
         new_admin = models.User(
             email=admin_email,
             password_hash=hashed_pwd,
@@ -43,7 +46,7 @@ try:
             setattr(new_admin, 'username', 'admin_slt')
         db_init.add(new_admin)
         db_init.commit()
-        print("Tài khoản Admin cố định đã được tạo thành công!")
+        print(f"Created admin account {admin_email}")
 finally:
     db_init.close()
 
@@ -52,7 +55,7 @@ app = FastAPI(title="Hệ thống Shortlink & Analytics nâng cao")
 # --- CẤU HÌNH CỦA CỔNG BẢO MẬT CORS CHUẨN ---
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], # Cho phép Frontend kết nối thoải mái từ mọi cổng mạng local
+    allow_origins=config.CORS_ORIGINS, # Đặt bằng biến môi trường CORS_ORIGINS khi triển khai
     allow_credentials=True,
     allow_methods=["*"], 
     allow_headers=["*"], 
@@ -349,7 +352,7 @@ def shorten_url(payload: schemas.ShortenRequest, current_user: Optional[models.U
     db.commit()
     db.refresh(new_link)
 
-    short_url = f"https://{final_domain_name}/{short_code}" if final_domain_name else f"http://localhost:8000/{short_code}"
+    short_url = f"https://{final_domain_name}/{short_code}" if final_domain_name else f"{config.PUBLIC_BASE_URL}/{short_code}"
     return {
         "status": "success",
         "message": "Tạo liên kết rút gọn thành công!",
