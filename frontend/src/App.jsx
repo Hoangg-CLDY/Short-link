@@ -191,7 +191,12 @@ export default function App() {
       membersList: 'Danh sách thành viên',
       viewLinks: 'Xem liên kết',
       workspaceLinksTitle: 'Danh sách liên kết trong nhóm',
-      noWorkspaceLinks: 'Chưa có liên kết nào trong nhóm này.'
+      noWorkspaceLinks: 'Chưa có liên kết nào trong nhóm này.',
+      toastSuccess: 'Thành công',
+      toastError: 'Lỗi',
+      connectBackend: 'Không kết nối được máy chủ. Hãy kiểm tra backend đang chạy.',
+      registerFailed: 'Đăng ký thất bại. Vui lòng thử lại.',
+      longUrlPlaceholder: 'Dán liên kết gốc cần rút gọn (https://...)'
     },
     en: {
       brand: 'SLinkTrack',
@@ -270,7 +275,12 @@ export default function App() {
       membersList: 'Members list',
       viewLinks: 'View links',
       workspaceLinksTitle: 'Workspace Links List',
-      noWorkspaceLinks: 'No links created in this workspace yet.'
+      noWorkspaceLinks: 'No links created in this workspace yet.',
+      toastSuccess: 'Success',
+      toastError: 'Error',
+      connectBackend: 'Cannot reach the server. Check that the backend is running.',
+      registerFailed: 'Registration failed. Please try again.',
+      longUrlPlaceholder: 'Paste the long URL to shorten (https://...)'
     }
   };
 
@@ -1283,7 +1293,7 @@ export default function App() {
   return (
     <div className={`flex min-h-screen ${theme === 'light' ? 'light-theme' : ''} text-[#e8e8f0] bg-[#0a0a0f]`}>
       {toast.show && (
-        <div className="fixed top-5 right-5 z-[9999] p-4 rounded-xl border flex items-start gap-3 w-[340px] shadow-2xl backdrop-blur-md"
+        <div className="fixed top-5 right-5 z-[9999] pointer-events-none p-4 rounded-xl border flex items-start gap-3 w-[340px] shadow-2xl backdrop-blur-md"
           style={{ backgroundColor: toast.type === 'success' ? 'rgba(85,239,196,0.1)' : 'rgba(255,118,117,0.1)', borderColor: toast.type === 'success' ? '#55efc4' : '#ff7675' }}>
           <div className="text-xs font-bold uppercase">{toast.title}</div>
           <div className="text-[11px] mt-1">{toast.message}</div>
