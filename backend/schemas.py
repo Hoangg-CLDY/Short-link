@@ -1,6 +1,19 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, field_validator
 from typing import Optional
-from datetime import datetime
+from datetime import datetime, timezone
+
+
+class NaiveUtcExpiry(BaseModel):
+    """Trình duyệt gửi expired_at kèm múi giờ (vd. ...Z), còn database và
+    datetime.utcnow() dùng giờ UTC không kèm múi giờ. Đổi về cùng một dạng để
+    phép so sánh ngày hết hạn không bị lỗi."""
+
+    @field_validator("expired_at", mode="after", check_fields=False)
+    @classmethod
+    def expired_at_to_naive_utc(cls, value):
+        if isinstance(value, datetime) and value.tzinfo is not None:
+            return value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
 
 # --- BIỂU MẪU CHO TÀI KHOẢN (USER) ---
 class UserRegister(BaseModel):
@@ -24,7 +37,7 @@ class TokenData(BaseModel):
     token_type: str = "bearer"
 
 # --- BIỂU MẪU CHO RÚT GỌN LINK ---
-class ShortenRequest(BaseModel):
+class ShortenRequest(NaiveUtcExpiry):
     url: str
     name: Optional[str] = None
     alias: Optional[str] = None      
@@ -35,7 +48,7 @@ class ShortenRequest(BaseModel):
     password: Optional[str] = None   
     expired_at: Optional[datetime] = None
 
-class LinkUpdate(BaseModel):
+class LinkUpdate(NaiveUtcExpiry):
     name: Optional[str] = None
     status: Optional[str] = None
     expired_at: Optional[datetime] = None
@@ -67,14 +80,14 @@ class AdminUserUpdate(BaseModel):
     role: Optional[str] = None
     password: Optional[str] = None
 
-class AdminLinkCreate(BaseModel):
+class AdminLinkCreate(NaiveUtcExpiry):
     url: str
     name: Optional[str] = None
     alias: Optional[str] = None
     expired_at: Optional[datetime] = None
     owner_email: Optional[str] = None
 
-class AdminLinkUpdate(BaseModel):
+class AdminLinkUpdate(NaiveUtcExpiry):
     short_code: Optional[str] = None
     name: Optional[str] = None
     original_url: Optional[str] = None
