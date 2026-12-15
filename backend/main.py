@@ -10,9 +10,13 @@ from typing import Optional
 from user_agents import parse
 import jwt
 import csv
+import html
 import io
+import secrets
 
-import config, models, schemas, utils
+from contextlib import asynccontextmanager
+
+import config, linkguard, models, schemas, security, utils
 from database import engine, get_db, SessionLocal
 
 for warning in config.warnings():
@@ -22,10 +26,19 @@ for warning in config.warnings():
 models.Base.metadata.create_all(bind=engine)
 for alter_sql in [
     "ALTER TABLE links ADD COLUMN params TEXT",
-    "ALTER TABLE links ADD COLUMN name TEXT"
+    "ALTER TABLE links ADD COLUMN name TEXT",
+    # Liên kết không bao giờ chết
+    "ALTER TABLE links ADD COLUMN health VARCHAR DEFAULT 'unknown'",
+    "ALTER TABLE links ADD COLUMN health_detail VARCHAR",
+    "ALTER TABLE links ADD COLUMN health_fails INTEGER DEFAULT 0",
+    "ALTER TABLE links ADD COLUMN health_checked_at DATETIME",
+    "ALTER TABLE links ADD COLUMN broken_since DATETIME",
+    "ALTER TABLE links ADD COLUMN archive_url TEXT",
+    "ALTER TABLE links ADD COLUMN archived_at DATETIME",
+    "ALTER TABLE links ADD COLUMN archive_checked_at DATETIME",
 ]:
     try:
-        with engine.connect() as conn:
+        with engine.begin() as conn:  # begin() = tự commit (connect() sẽ rollback DDL)
             conn.execute(text(alter_sql))
     except OperationalError:
         pass
@@ -47,10 +60,21 @@ try:
         db_init.add(new_admin)
         db_init.commit()
         print(f"Created admin account {admin_email}")
+    # Dữ liệu demo (bật bằng SEED_DEMO=true), chỉ tạo khi chưa có
+    if config.SEED_DEMO:
+        import seed_demo
+        if seed_demo.seed(db_init):
+            print("Created demo data (demo@example.com, member@example.com)")
 finally:
     db_init.close()
 
-app = FastAPI(title="Hệ thống Shortlink & Analytics nâng cao")
+@asynccontextmanager
+async def lifespan(_app):
+    linkguard.start()  # luồng nền kiểm tra trang gốc và gắn bản lưu (tắt bằng LINK_GUARD=false)
+    yield
+    linkguard.stop()
+
+app = FastAPI(title="Hệ thống Shortlink & Analytics nâng cao", lifespan=lifespan)
 
 # --- CẤU HÌNH CỦA CỔNG BẢO MẬT CORS CHUẨN ---
 app.add_middleware(
@@ -123,6 +147,85 @@ def require_link_writer(link: models.Link, user: models.User, db: Session):
     elif link.user_id != user.id:
         raise HTTPException(status_code=403, detail="Bạn không có quyền thay đổi liên kết này!")
 
+def require_link_reader(link: models.Link, user: models.User, db: Session):
+    # Xem thống kê / xuất dữ liệu: admin, người tạo link, hoặc mọi thành viên của nhóm sở hữu link
+    if user.role == "admin":
+        return
+    if link.workspace_id:
+        is_member = db.query(models.WorkspaceMember).filter(
+            models.WorkspaceMember.workspace_id == link.workspace_id,
+            models.WorkspaceMember.user_id == user.id
+        ).first()
+        if not is_member:
+            raise HTTPException(status_code=403, detail="Từ chối truy cập thống kê link này!")
+    elif link.user_id != user.id:
+        raise HTTPException(status_code=403, detail="Từ chối truy cập thống kê link này!")
+
+def client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+WORKSPACE_ROLES = ("owner", "editor", "viewer")
+
+def check_role(role: str) -> str:
+    if role not in WORKSPACE_ROLES:
+        raise HTTPException(status_code=400, detail="Vai trò không hợp lệ (owner, editor hoặc viewer).")
+    return role
+
+def readable_link_ids(user: models.User, db: Session):
+    """id các liên kết người dùng được xem: của mình và của các nhóm mình tham gia (admin: tất cả)."""
+    if user.role == "admin":
+        return [row[0] for row in db.query(models.Link.id).all()]
+    ws_ids = [m.workspace_id for m in db.query(models.WorkspaceMember).filter(models.WorkspaceMember.user_id == user.id)]
+    q = db.query(models.Link.id).filter(or_(models.Link.user_id == user.id, models.Link.workspace_id.in_(ws_ids or [-1])))
+    return [row[0] for row in q.all()]
+
+def purge_links(link_ids, db: Session):
+    """Xóa liên kết cùng toàn bộ lượt click và lịch sử sửa của chúng (không để lại dữ liệu mồ côi)."""
+    if not link_ids:
+        return
+    db.query(models.ClickLog).filter(models.ClickLog.link_id.in_(link_ids)).delete(synchronize_session=False)
+    db.query(models.LinkEditHistory).filter(models.LinkEditHistory.link_id.in_(link_ids)).delete(synchronize_session=False)
+    db.query(models.Link).filter(models.Link.id.in_(link_ids)).delete(synchronize_session=False)
+
+def purge_workspace(workspace_id: int, db: Session):
+    """Xóa nhóm cùng thành viên, liên kết của nhóm và dữ liệu click."""
+    link_ids = [row[0] for row in db.query(models.Link.id).filter(models.Link.workspace_id == workspace_id).all()]
+    purge_links(link_ids, db)
+    db.query(models.WorkspaceMember).filter(models.WorkspaceMember.workspace_id == workspace_id).delete(synchronize_session=False)
+    db.query(models.Domain).filter(models.Domain.workspace_id == workspace_id).update({models.Domain.workspace_id: None}, synchronize_session=False)
+    db.query(models.Workspace).filter(models.Workspace.id == workspace_id).delete(synchronize_session=False)
+
+def iso(value: Optional[datetime]) -> Optional[str]:
+    """Thời điểm UTC (lưu không kèm múi giờ) dạng ISO có hậu tố Z để trình duyệt đổi đúng giờ."""
+    return value.isoformat() + "Z" if value else None
+
+def guard_info(link: models.Link) -> dict:
+    """Trạng thái "liên kết không bao giờ chết" gửi cho giao diện."""
+    return {
+        "health": link.health or linkguard.UNKNOWN,
+        "health_detail": link.health_detail,
+        "health_checked_at": iso(link.health_checked_at),
+        "broken_since": iso(link.broken_since),
+        "archive_url": link.archive_url,
+        "archived_at": iso(link.archived_at),
+    }
+
+def reset_link_guard(link: models.Link):
+    """Trang gốc đổi: kết quả kiểm tra và bản lưu cũ không còn đúng."""
+    link.health, link.health_detail, link.health_fails = linkguard.UNKNOWN, None, 0
+    link.health_checked_at = link.broken_since = None
+    link.archive_url = link.archived_at = link.archive_checked_at = None
+    linkguard.check_soon(link.id)
+
+def require_workspace_owner(workspace_id: int, user: models.User, db: Session):
+    member = db.query(models.WorkspaceMember).filter(
+        models.WorkspaceMember.workspace_id == workspace_id,
+        models.WorkspaceMember.user_id == user.id
+    ).first()
+    if not member or member.role_in_workspace != "owner":
+        raise HTTPException(status_code=403, detail="Chỉ chủ nhóm mới được thực hiện thao tác này!")
+    return member
+
 @app.get("/")
 def read_root():
     return {"message": "Backend đã sẵn sàng cho các API chức năng!"}
@@ -157,21 +260,24 @@ def register(payload: schemas.UserRegister, db: Session = Depends(get_db)):
 
 # --- API ĐĂNG NHẬP (Fix ATTRIBUTE) ---
 @app.post("/api/auth/token")
-def login(username: str = Form(...), password: str = Form(...), db: Session = Depends(get_db)):
+def login(request: Request, username: str = Form(...), password: str = Form(...), db: Session = Depends(get_db)):
+    # Chặn dò mật khẩu: 5 lần sai / 15 phút cho mỗi cặp IP + email
+    limit_key = f"{client_ip(request)}|{username.strip().lower()}"
+    security.login_limiter.check(limit_key, "đăng nhập")
+
     # Tìm kiếm linh hoạt: nếu model có `username` thì dò cả `username` hoặc `email`.
     # Nếu model không có `username`, dò theo `email`.
     if hasattr(models.User, 'username'):
         user = db.query(models.User).filter(or_(models.User.username == username, models.User.email == username)).first()
     else:
         user = db.query(models.User).filter(models.User.email == username).first()
-        
-    if not user:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Tài khoản này không tồn tại!")
-    
-    is_password_correct = utils.verify_password(password, user.password_hash)
-    if not is_password_correct:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Mật khẩu không chính xác!")
-    
+
+    # Cùng một thông báo cho sai email hay sai mật khẩu, để không lộ email nào đã đăng ký
+    if not user or not utils.verify_password(password, user.password_hash):
+        security.login_limiter.fail(limit_key)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email hoặc mật khẩu không chính xác!")
+    security.login_limiter.reset(limit_key)
+
     user_email = user.email if hasattr(user, 'email') else ""
     user_username = user.username if hasattr(user, 'username') else username
     
@@ -226,14 +332,19 @@ def login(username: str = Form(...), password: str = Form(...), db: Session = De
 
 @app.post("/api/auth/forgot")
 def forgot_password(payload: schemas.ForgotPassword, db: Session = Depends(get_db)):
+    # Tối đa 3 lần gửi mã / 10 phút cho mỗi email (đếm cả email chưa đăng ký để không lộ thông tin)
+    email_key = payload.email.strip().lower()
+    security.otp_request_limiter.check(email_key, "yêu cầu mã OTP")
+    security.otp_request_limiter.fail(email_key)
+
     user = db.query(models.User).filter(models.User.email == payload.email).first()
     if not user:
         return {"status": "success", "message": "Nếu tài khoản tồn tại, mã OTP đặt lại mật khẩu đã được gửi."}
 
-    # Sinh mã OTP gồm 6 chữ số ngẫu nhiên
-    import random
-    otp = f"{random.randint(100000, 999999)}"
-    
+    # Mã OTP 6 chữ số từ nguồn ngẫu nhiên an toàn cho mật mã
+    otp = f"{secrets.randbelow(900000) + 100000}"
+    security.otp_attempts.reset(email_key)
+
     # Lưu OTP và thời gian hết hạn (5 phút) vào DB
     user.reset_otp = otp
     user.reset_otp_expires_at = datetime.utcnow() + timedelta(minutes=5)
@@ -269,11 +380,21 @@ def forgot_password(payload: schemas.ForgotPassword, db: Session = Depends(get_d
 
 @app.post("/api/auth/reset")
 def reset_password(payload: schemas.ResetPassword, db: Session = Depends(get_db)):
+    email_key = payload.email.strip().lower()
     user = db.query(models.User).filter(models.User.email == payload.email).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="Người dùng không tồn tại")
+    if not user or not user.reset_otp:
+        raise HTTPException(status_code=400, detail="Mã OTP không chính xác hoặc đã bị hủy. Hãy yêu cầu mã mới.")
 
-    if not user.reset_otp or user.reset_otp != payload.otp:
+    given = payload.otp.strip()
+    if not (given.isascii() and secrets.compare_digest(user.reset_otp, given)):
+        security.otp_attempts.fail(email_key)
+        if security.otp_attempts.blocked_for(email_key):
+            # Sai quá 5 lần: hủy mã hiện tại, buộc phải xin mã mới
+            user.reset_otp = None
+            user.reset_otp_expires_at = None
+            db.commit()
+            security.otp_attempts.reset(email_key)
+            raise HTTPException(status_code=429, detail="Bạn đã nhập sai mã OTP quá nhiều lần nên mã đã bị hủy. Hãy yêu cầu mã mới.")
         raise HTTPException(status_code=400, detail="Mã OTP không chính xác")
 
     if user.reset_otp_expires_at and user.reset_otp_expires_at < datetime.utcnow():
@@ -283,6 +404,7 @@ def reset_password(payload: schemas.ResetPassword, db: Session = Depends(get_db)
     user.reset_otp = None
     user.reset_otp_expires_at = None
     db.commit()
+    security.otp_attempts.reset(email_key)
     return {"status": "success", "message": "Mật khẩu đã được cập nhật thành công."}
 
 # --- API TẠO ĐƯỜNG DẪN RÚT GỌN MỚI ---
@@ -293,11 +415,13 @@ def shorten_url(payload: schemas.ShortenRequest, current_user: Optional[models.U
             raise HTTPException(status_code=401, detail="Vui lòng đăng nhập để tạo liên kết trong nhóm!")
         require_workspace_writer(payload.workspace_id, current_user, db)
 
-    if payload.alias:
-        existing = db.query(models.Link).filter(models.Link.short_code == payload.alias).first()
+    target_url = security.clean_target_url(payload.url)
+    alias = security.clean_alias(payload.alias)
+    if alias:
+        existing = db.query(models.Link).filter(models.Link.short_code == alias).first()
         if existing:
             raise HTTPException(status_code=400, detail="Alias/Hậu tố tùy chỉnh này đã được sử dụng!")
-        short_code = payload.alias
+        short_code = alias
     else:
         while True:
             short_code = utils.generate_short_code()
@@ -337,7 +461,7 @@ def shorten_url(payload: schemas.ShortenRequest, current_user: Optional[models.U
         link_pwd_hash = utils.hash_password(payload.password.strip())
 
     new_link = models.Link(
-        original_url=payload.url,
+        original_url=target_url,
         name=payload.name.strip() if getattr(payload, 'name', None) else None,
         short_code=short_code,
         domain_id=domain_id,
@@ -351,6 +475,7 @@ def shorten_url(payload: schemas.ShortenRequest, current_user: Optional[models.U
     db.add(new_link)
     db.commit()
     db.refresh(new_link)
+    linkguard.check_soon(new_link.id)
 
     short_url = f"https://{final_domain_name}/{short_code}" if final_domain_name else f"{config.PUBLIC_BASE_URL}/{short_code}"
     return {
@@ -372,8 +497,69 @@ def get_qr_code(short_code: str, db: Session = Depends(get_db)):
     return StreamingResponse(qr_stream, media_type="image/png")
 
 # --- API ĐIỀU HƯỚNG LINK & QUÉT ANALYTICS NGẦM ---
+def visitor_page(icon: str, title: str, message: str, status_code: int = 404, actions=None) -> HTMLResponse:
+    """Trang thông báo cho khách mở liên kết không dùng được (thay cho JSON thô).
+    actions: danh sách (nhãn, địa chỉ); nút đầu tiên là nút chính."""
+    home = html.escape(config.FRONTEND_URL)
+    if actions:
+        buttons = "".join(
+            f'<a class="btn{"" if i == 0 else " ghost"}" href="{html.escape(href)}" rel="noopener">{html.escape(label)}</a>'
+            for i, (label, href) in enumerate(actions)
+        )
+        footer = f'<div class="actions">{buttons}</div><a class="small" href="{home}">Tạo liên kết rút gọn với SLinkTrack</a>'
+    else:
+        footer = f'<a class="btn" href="{home}">Tạo liên kết rút gọn của riêng bạn</a>'
+    page = f"""<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SLinkTrack - {html.escape(title)}</title>
+    <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;800&display=swap" rel="stylesheet">
+    <style>
+        :root {{ --bg:#0b0d17; --card:#141625; --line:rgba(255,255,255,.08); --fg:#eceef8; --muted:#a4a9c2; --accent:#a89cf9; --btn:#6d5ce8; }}
+        @media (prefers-color-scheme: light) {{ :root {{ --bg:#f6f7fb; --card:#fff; --line:rgba(15,18,40,.09); --fg:#12142a; --muted:#4b5070; --accent:#5b4bd6; --btn:#5b4bd6; }} }}
+        body {{ margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; box-sizing:border-box;
+               background:radial-gradient(40rem 20rem at 20% -10%, rgba(109,92,232,.22), transparent 60%), var(--bg); color:var(--fg); font-family:'Be Vietnam Pro', system-ui, sans-serif; }}
+        .card {{ width:100%; max-width:420px; background:var(--card); border:1px solid var(--line); border-radius:20px; padding:36px 32px; text-align:center; box-shadow:0 16px 48px rgba(0,0,0,.25); }}
+        .logo {{ font-size:22px; font-weight:800; margin-bottom:28px; }} .logo span {{ color:var(--accent); }}
+        .icon {{ font-size:46px; line-height:1; margin-bottom:14px; }}
+        h1 {{ font-size:20px; margin:0 0 8px; }} p {{ color:var(--muted); font-size:14px; line-height:1.6; margin:0 0 26px; }}
+        a.btn {{ display:inline-block; background:var(--btn); color:#fff; text-decoration:none; font-weight:600; font-size:14px; padding:11px 20px; border-radius:12px; }}
+        a.btn.ghost {{ background:transparent; color:var(--fg); border:1px solid var(--line); }}
+        .actions {{ display:flex; flex-direction:column; gap:10px; }}
+        a.small {{ display:inline-block; margin-top:22px; color:var(--muted); font-size:12px; text-decoration:none; }}
+        a.small:hover {{ color:var(--fg); }}
+    </style>
+</head>
+<body>
+    <div class="card">
+        <div class="logo">SLink<span>Track</span></div>
+        <div class="icon">{icon}</div>
+        <h1>{html.escape(title)}</h1>
+        <p>{html.escape(message)}</p>
+        {footer}
+    </div>
+</body>
+</html>"""
+    return HTMLResponse(content=page, status_code=status_code)
+
+
+def find_open_link(short_code: str, db: Session):
+    """Trả về (link, None) nếu mở được; (None, trang báo lỗi) nếu không tồn tại / tạm dừng / hết hạn."""
+    link = db.query(models.Link).filter(models.Link.short_code == short_code).first()
+    if not link:
+        return None, visitor_page("🔍", "Không tìm thấy liên kết", "Liên kết này không tồn tại hoặc đã bị xóa. Hãy kiểm tra lại địa chỉ.")
+    if link.status != "active":
+        return None, visitor_page("⏸️", "Liên kết đang tạm dừng", "Chủ sở hữu đã tạm dừng liên kết này. Vui lòng thử lại sau.")
+    if link.expired_at and link.expired_at < datetime.utcnow():
+        return None, visitor_page("⌛", "Liên kết đã hết hạn", "Chiến dịch của liên kết này đã kết thúc nên liên kết không còn hoạt động.")
+    return link, None
+
+
 def get_password_prompt_html(short_code: str, error: Optional[str] = None) -> str:
-    error_html = f'<div class="error-message">{error}</div>' if error else ''
+    error_html = f'<div class="error-message">{html.escape(error)}</div>' if error else ''
+    short_code = html.escape(short_code)
     return f"""<!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -573,17 +759,26 @@ def perform_tracking_and_redirect(link: models.Link, request: Request, db: Sessi
             connector = "&" if "?" in target_url else "?"
             target_url = f"{target_url}{connector}{params}"
 
+    # Liên kết không bao giờ chết: trang gốc đã hỏng mà có bản lưu thì đưa khách tới bản lưu
+    if link.health == linkguard.BROKEN and link.archive_url:
+        saved = link.archived_at.strftime("%d/%m/%Y") if link.archived_at else ""
+        return visitor_page(
+            "🛟",
+            "Trang gốc không còn truy cập được",
+            f"Trang mà liên kết này trỏ tới đã ngừng hoạt động. SLinkTrack vẫn giữ một bản lưu"
+            f"{' ngày ' + saved if saved else ''} trên Internet Archive để bạn xem nội dung.",
+            status_code=200,
+            actions=[("Xem bản lưu", link.archive_url), ("Vẫn thử mở trang gốc", target_url)],
+        )
+
     return RedirectResponse(url=target_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
 
 # --- API ĐIỀU HƯỚNG LINK & QUÉT ANALYTICS NGẦM ---
 @app.get("/{short_code}")
 def redirect_and_track(short_code: str, request: Request, db: Session = Depends(get_db)):
-    link = db.query(models.Link).filter(models.Link.short_code == short_code, models.Link.status == "active").first()
-    if not link:
-        raise HTTPException(status_code=404, detail="Đường dẫn không tồn tại hoặc đã bị tạm dừng!")
-
-    if getattr(link, 'expired_at', None) and link.expired_at < datetime.utcnow():
-        raise HTTPException(status_code=404, detail="Đường dẫn đã hết hạn.")
+    link, unavailable = find_open_link(short_code, db)
+    if unavailable:
+        return unavailable
 
     if link.password_hash:
         return HTMLResponse(content=get_password_prompt_html(short_code), status_code=200)
@@ -592,19 +787,26 @@ def redirect_and_track(short_code: str, request: Request, db: Session = Depends(
 
 @app.post("/{short_code}")
 def verify_password_and_redirect(short_code: str, request: Request, password: str = Form(...), db: Session = Depends(get_db)):
-    link = db.query(models.Link).filter(models.Link.short_code == short_code, models.Link.status == "active").first()
-    if not link:
-        raise HTTPException(status_code=404, detail="Đường dẫn không tồn tại hoặc đã bị tạm dừng!")
-
-    if getattr(link, 'expired_at', None) and link.expired_at < datetime.utcnow():
-        raise HTTPException(status_code=404, detail="Đường dẫn đã hết hạn.")
+    link, unavailable = find_open_link(short_code, db)
+    if unavailable:
+        return unavailable
 
     if not link.password_hash:
         return perform_tracking_and_redirect(link, request, db)
 
+    # Chặn dò mật khẩu liên kết: 10 lần sai / 15 phút cho mỗi cặp IP + liên kết
+    limit_key = f"{client_ip(request)}|{short_code}"
+    if security.link_password_limiter.blocked_for(limit_key):
+        return HTMLResponse(
+            content=get_password_prompt_html(short_code, error="Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau 15 phút."),
+            status_code=429,
+        )
+
     if not utils.verify_password(password.strip(), link.password_hash):
+        security.link_password_limiter.fail(limit_key)
         return HTMLResponse(content=get_password_prompt_html(short_code, error="Mật khẩu không chính xác! Vui lòng thử lại."), status_code=200)
 
+    security.link_password_limiter.reset(limit_key)
     return perform_tracking_and_redirect(link, request, db)
 
 # --- API LẤY THỐNG KÊ ANALYTICS CHI TIẾT CỦA MỘT LINK ---
@@ -615,16 +817,20 @@ def get_link_analytics(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     workspace_id: Optional[int] = None,
+    tz: int = 0,
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    # Xác định mốc thời gian lọc
+    # tz: số phút lệch so với UTC của người xem (Việt Nam = 420), để "hôm nay" và
+    # biểu đồ theo ngày tính theo ngày địa phương thay vì ngày UTC
+    offset = timedelta(minutes=max(-840, min(840, tz)))
     now = datetime.utcnow()
+    local_now = now + offset
     filter_start = None
     filter_end = None
-    
+
     if period == "today":
-        filter_start = datetime(now.year, now.month, now.day)
+        filter_start = datetime(local_now.year, local_now.month, local_now.day) - offset
     elif period == "7days":
         filter_start = now - timedelta(days=7)
     elif period == "30days":
@@ -632,12 +838,12 @@ def get_link_analytics(
     elif period == "custom":
         if start_date:
             try:
-                filter_start = datetime.strptime(start_date, "%Y-%m-%d")
+                filter_start = datetime.strptime(start_date, "%Y-%m-%d") - offset
             except ValueError:
                 pass
         if end_date:
             try:
-                filter_end = datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=1) - timedelta(seconds=1)
+                filter_end = datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=1) - timedelta(seconds=1) - offset
             except ValueError:
                 pass
 
@@ -662,18 +868,9 @@ def get_link_analytics(
         link = db.query(models.Link).filter(models.Link.short_code == short_code).first()
         if not link:
             raise HTTPException(status_code=404, detail="Không tìm thấy đường dẫn để xem thống kê!")
-        
-        # Kiểm tra quyền xem link này
-        if link.workspace_id:
-            is_member = db.query(models.WorkspaceMember).filter(
-                models.WorkspaceMember.workspace_id == link.workspace_id,
-                models.WorkspaceMember.user_id == current_user.id
-            ).first()
-            if not is_member:
-                raise HTTPException(status_code=403, detail="Từ chối truy cập thống kê link này!")
-        else:
-            if link.user_id != current_user.id:
-                raise HTTPException(status_code=403, detail="Từ chối truy cập thống kê link này!")
+
+        # Kiểm tra quyền xem link này (admin, người tạo, hoặc thành viên nhóm)
+        require_link_reader(link, current_user, db)
         link_ids = [link.id]
 
     if not link_ids:
@@ -728,7 +925,7 @@ def get_link_analytics(
         source_stats[source] = source_stats.get(source, 0) + 1
         
         if click.created_at:
-            date_str = click.created_at.strftime("%Y-%m-%d")
+            date_str = (click.created_at + offset).strftime("%Y-%m-%d")
             clicks_over_time[date_str] = clicks_over_time.get(date_str, 0) + 1
 
     sorted_clicks_over_time = dict(sorted(clicks_over_time.items()))
@@ -786,10 +983,12 @@ def get_link_analytics(
     }
 
 @app.get("/api/analytics/{short_code}/export")
-def export_link_clicks(short_code: str, db: Session = Depends(get_db)):
+def export_link_clicks(short_code: str, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
     link = db.query(models.Link).filter(models.Link.short_code == short_code).first()
     if not link:
         raise HTTPException(status_code=404, detail="Không tìm thấy đường dẫn để xuất dữ liệu!")
+    # Dữ liệu click có IP người truy cập: chỉ người có quyền xem thống kê mới được tải
+    require_link_reader(link, current_user, db)
 
     click_logs = db.query(models.ClickLog).filter(models.ClickLog.link_id == link.id).order_by(models.ClickLog.created_at.desc() if hasattr(models.ClickLog, 'created_at') else models.ClickLog.id.desc()).all()
 
@@ -859,10 +1058,48 @@ def invite_member(workspace_id: int, payload: schemas.WorkspaceInvite, current_u
     if already_member:
         raise HTTPException(status_code=400, detail="Mời thành viên thất bại: Người dùng này đã tham gia nhóm!")
         
-    new_member = models.WorkspaceMember(workspace_id=workspace_id, user_id=invited_user.id, role_in_workspace=payload.role_in_workspace)
+    new_member = models.WorkspaceMember(workspace_id=workspace_id, user_id=invited_user.id, role_in_workspace=check_role(payload.role_in_workspace))
     db.add(new_member)
     db.commit()
     return {"status": "success", "message": "Mời thành viên tham gia nhóm thành công!"}
+
+@app.put("/api/workspaces/{workspace_id}")
+def rename_workspace(workspace_id: int, payload: schemas.WorkspaceCreate, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_workspace_owner(workspace_id, current_user, db)
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Tên nhóm không được để trống!")
+    ws = db.query(models.Workspace).filter(models.Workspace.id == workspace_id).first()
+    ws.name = name[:100]
+    db.commit()
+    return {"status": "success", "message": "Đã đổi tên nhóm!"}
+
+@app.delete("/api/workspaces/{workspace_id}")
+def delete_workspace(workspace_id: int, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_workspace_owner(workspace_id, current_user, db)
+    purge_workspace(workspace_id, db)
+    db.commit()
+    return {"status": "success", "message": "Đã xóa nhóm cùng toàn bộ liên kết của nhóm!"}
+
+@app.post("/api/workspaces/{workspace_id}/leave")
+def leave_workspace(workspace_id: int, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    me = db.query(models.WorkspaceMember).filter(
+        models.WorkspaceMember.workspace_id == workspace_id,
+        models.WorkspaceMember.user_id == current_user.id
+    ).first()
+    if not me:
+        raise HTTPException(status_code=404, detail="Bạn không ở trong nhóm này!")
+    if me.role_in_workspace == "owner":
+        other_owner = db.query(models.WorkspaceMember).filter(
+            models.WorkspaceMember.workspace_id == workspace_id,
+            models.WorkspaceMember.role_in_workspace == "owner",
+            models.WorkspaceMember.user_id != current_user.id
+        ).first()
+        if not other_owner:
+            raise HTTPException(status_code=400, detail="Bạn là chủ nhóm duy nhất: hãy chuyển quyền chủ nhóm cho người khác hoặc xóa nhóm.")
+    db.delete(me)
+    db.commit()
+    return {"status": "success", "message": "Bạn đã rời nhóm!"}
 
 @app.get("/api/workspaces/{workspace_id}/links")
 def get_workspace_links(workspace_id: int, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -921,7 +1158,7 @@ def update_workspace_member_role(
     if target_member.user_id == current_user.id:
         raise HTTPException(status_code=400, detail="Bạn không thể tự sửa vai trò quản trị viên của chính mình!")
 
-    target_member.role_in_workspace = payload.role_in_workspace
+    target_member.role_in_workspace = check_role(payload.role_in_workspace)
     db.commit()
     return {"status": "success", "message": "Cập nhật vai trò thành công!"}
 
@@ -986,7 +1223,8 @@ def get_all_links(workspace_id: Optional[int] = None, current_user: models.User 
           "status": computed_status,
           "expired_at": link.expired_at.isoformat() if getattr(link, 'expired_at', None) else None,
           "clicks": click_count,
-          "date": link.created_at.strftime('%d/%m/%Y') if hasattr(link, 'created_at') and link.created_at else "12/06/2026"
+          "date": link.created_at.strftime('%d/%m/%Y') if hasattr(link, 'created_at') and link.created_at else "12/06/2026",
+          **guard_info(link),
         })
     return result
 
@@ -1048,6 +1286,29 @@ def update_link(short_code: str, payload: schemas.LinkUpdate, current_user: mode
         }
     }
 
+@app.post("/api/links/{short_code}/check")
+def check_link_now(short_code: str, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Kiểm tra trang gốc ngay và gắn bản lưu nếu chưa có (liên kết không bao giờ chết)."""
+    link = db.query(models.Link).filter(models.Link.short_code == short_code).first()
+    if not link:
+        raise HTTPException(status_code=404, detail="Không tìm thấy liên kết!")
+    require_link_writer(link, current_user, db)
+    limit_key = f"check|{current_user.id}"
+    if security.link_check_limiter.blocked_for(limit_key):
+        raise HTTPException(status_code=429, detail="Bạn đã kiểm tra quá nhiều lần. Vui lòng thử lại sau ít phút.")
+    security.link_check_limiter.fail(limit_key)  # đếm mọi lượt: 20 lượt / 10 phút
+
+    result, detail = linkguard.probe(link.original_url)
+    if result == "dead" and link.health != linkguard.BROKEN:
+        # Người dùng chủ động kiểm tra: xác nhận ngay bằng một lần thử nữa thay vì chờ lượt sau
+        linkguard.apply_probe(link, result, detail)
+        result, detail = linkguard.probe(link.original_url)
+    linkguard.apply_probe(link, result, detail)
+    if not link.archive_url:
+        linkguard.refresh_archive(link, save=False)  # chỉ tìm bản lưu có sẵn: lưu bản mới mất tới cả phút
+    db.commit()
+    return {"status": "success", **guard_info(link)}
+
 @app.put("/api/links/{short_code}/toggle")
 def toggle_link_status(short_code: str, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
     link = db.query(models.Link).filter(models.Link.short_code == short_code).first()
@@ -1088,26 +1349,23 @@ def delete_link(short_code: str, force: bool = False, current_user: models.User 
         if not force:
             raise HTTPException(status_code=400, detail="Link này đang chạy. Hãy kết thúc chiến dịch trước khi xóa!")
 
-    # Xóa
-    db.delete(link)
+    # Xóa cả lượt click và lịch sử sửa của liên kết
+    purge_links([link.id], db)
     db.commit()
     return {"status": "success", "message": "Xóa liên kết rút gọn thành công!"}
 
-# --- API QUÉT CẢNH BÁO TRAFFIC BẤT THƯỜNG (ANOMALY DETECTION - Fix ATTRIBUTE) ---
+# --- API QUÉT CẢNH BÁO TRAFFIC BẤT THƯỜNG ---
 @app.get("/api/system/alerts")
-def get_system_alerts(db: Session = Depends(get_db)):
+def get_system_alerts(current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
     five_minutes_ago = datetime.utcnow() - timedelta(minutes=5)
-    
-    # Tự động dò tìm cột thời gian thực tế trong database
-    time_column = models.ClickLog.id
-    if hasattr(models.ClickLog, 'clicked_at'):
-        time_column = models.ClickLog.clicked_at
-    elif hasattr(models.ClickLog, 'created_at'):
-        time_column = models.ClickLog.created_at
+    # Chỉ cảnh báo về các liên kết người dùng được xem
+    link_ids = readable_link_ids(current_user, db)
+    if not link_ids:
+        return {"status": "success", "alerts": []}
 
     high_traffic_links = db.query(
         models.ClickLog.link_id, func.count(models.ClickLog.id).label("click_count")
-    ).filter(time_column >= five_minutes_ago).group_by(models.ClickLog.link_id).all()
+    ).filter(models.ClickLog.created_at >= five_minutes_ago, models.ClickLog.link_id.in_(link_ids)).group_by(models.ClickLog.link_id).all()
     
     alerts = []
     for item in high_traffic_links:
@@ -1120,53 +1378,6 @@ def get_system_alerts(db: Session = Depends(get_db)):
                     "message": f"Đường dẫn /{link_info.short_code} nhận {item.click_count} click trong 5 phút."
                 })
     return {"status": "success", "alerts": alerts}
-
-# --- API THỐNG KÊ TỔNG QUAN DASHBOARD VỚI BỘ LỌC ---
-@app.get("/api/dashboard/analytics")
-def get_dashboard_analytics(
-    link_id: Optional[int] = None,
-    range_type: str = "all", # today, month, year, custom
-    start_date: Optional[str] = None,
-    end_date: Optional[str] = None,
-    db: Session = Depends(get_db)
-):
-    query = db.query(models.ClickLog)
-    
-    if link_id:
-        query = query.filter(models.ClickLog.link_id == link_id)
-        
-    now = datetime.utcnow()
-    if range_type == "today":
-        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        query = query.filter(models.ClickLog.created_at >= start)
-    elif range_type == "month":
-        start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        query = query.filter(models.ClickLog.created_at >= start)
-    elif range_type == "year":
-        start = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
-        query = query.filter(models.ClickLog.created_at >= start)
-    elif range_type == "custom" and start_date and end_date:
-        try:
-            start = datetime.fromisoformat(start_date)
-            end = datetime.fromisoformat(end_date) + timedelta(days=1)
-            query = query.filter(models.ClickLog.created_at >= start, models.ClickLog.created_at < end)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Định dạng ngày không hợp lệ")
-
-    total_clicks = query.count()
-    
-    # Thống kê theo ngày để vẽ biểu đồ xu hướng
-    trend_stats = db.query(
-        func.strftime('%Y-%m-%d', models.ClickLog.created_at).label('day'),
-        func.count(models.ClickLog.id).label('count')
-    ).filter(models.ClickLog.id.in_(query.with_entities(models.ClickLog.id))) \
-     .group_by('day').order_by('day').all()
-
-    return {
-        "status": "success",
-        "total_clicks": total_clicks,
-        "trend": [{"date": item.day, "clicks": item.count} for item in trend_stats]
-    }
 
 # --- SYSTEM ADMIN API ENDPOINTS ---
 
@@ -1281,8 +1492,25 @@ def admin_delete_user(user_id: int, current_user: models.User = Depends(check_ad
     if not user:
         raise HTTPException(status_code=404, detail="Không tìm thấy người dùng!")
         
-    db.query(models.WorkspaceMember).filter(models.WorkspaceMember.user_id == user_id).delete()
-    db.query(models.Link).filter(models.Link.user_id == user_id).delete()
+    # Nhóm mà người này là chủ: còn chủ khác thì giữ nguyên; còn thành viên thì
+    # chuyển quyền chủ nhóm cho người tham gia sớm nhất; không còn ai thì xóa nhóm.
+    owned = db.query(models.WorkspaceMember).filter(models.WorkspaceMember.user_id == user_id, models.WorkspaceMember.role_in_workspace == "owner").all()
+    for m in owned:
+        others = db.query(models.WorkspaceMember).filter(models.WorkspaceMember.workspace_id == m.workspace_id, models.WorkspaceMember.user_id != user_id).order_by(models.WorkspaceMember.id).all()
+        if not others:
+            purge_workspace(m.workspace_id, db)
+        elif not any(o.role_in_workspace == "owner" for o in others):
+            others[0].role_in_workspace = "owner"
+    for ws in db.query(models.Workspace).filter(models.Workspace.created_by == user_id).all():
+        new_owner = db.query(models.WorkspaceMember).filter(models.WorkspaceMember.workspace_id == ws.id, models.WorkspaceMember.role_in_workspace == "owner", models.WorkspaceMember.user_id != user_id).first()
+        ws.created_by = new_owner.user_id if new_owner else None
+
+    # Liên kết cá nhân bị xóa cùng dữ liệu click; liên kết thuộc nhóm thì giữ lại cho nhóm
+    personal = [row[0] for row in db.query(models.Link.id).filter(models.Link.user_id == user_id, models.Link.workspace_id == None).all()]
+    purge_links(personal, db)
+    db.query(models.Link).filter(models.Link.user_id == user_id).update({models.Link.user_id: None}, synchronize_session=False)
+    db.query(models.LinkEditHistory).filter(models.LinkEditHistory.edited_by == user_id).update({models.LinkEditHistory.edited_by: None}, synchronize_session=False)
+    db.query(models.WorkspaceMember).filter(models.WorkspaceMember.user_id == user_id).delete(synchronize_session=False)
     db.delete(user)
     db.commit()
     return {"status": "success", "message": "Xóa người dùng thành công!"}
@@ -1297,12 +1525,14 @@ def admin_create_link(payload: schemas.AdminLinkCreate, current_user: models.Use
         if not owner:
             raise HTTPException(status_code=404, detail="Không tìm thấy người dùng sở hữu link!")
         owner_id = owner.id
-        
-    if payload.alias:
-        existing = db.query(models.Link).filter(models.Link.short_code == payload.alias).first()
+
+    target_url = security.clean_target_url(payload.url)
+    alias = security.clean_alias(payload.alias)
+    if alias:
+        existing = db.query(models.Link).filter(models.Link.short_code == alias).first()
         if existing:
             raise HTTPException(status_code=400, detail="Alias đã tồn tại!")
-        short_code = payload.alias
+        short_code = alias
     else:
         while True:
             short_code = utils.generate_short_code()
@@ -1311,7 +1541,7 @@ def admin_create_link(payload: schemas.AdminLinkCreate, current_user: models.Use
                 break
                 
     new_link = models.Link(
-        original_url=payload.url,
+        original_url=target_url,
         short_code=short_code,
         name=payload.name,
         user_id=owner_id,
@@ -1320,6 +1550,7 @@ def admin_create_link(payload: schemas.AdminLinkCreate, current_user: models.Use
     )
     db.add(new_link)
     db.commit()
+    linkguard.check_soon(new_link.id)
     return {"status": "success", "message": "Tạo liên kết thành công!"}
 
 @app.put("/api/admin/links/{link_id}")
@@ -1328,17 +1559,21 @@ def admin_update_link(link_id: int, payload: schemas.AdminLinkUpdate, current_us
     if not link:
         raise HTTPException(status_code=404, detail="Không tìm thấy liên kết!")
         
-    if payload.short_code:
-        if payload.short_code != link.short_code:
-            existing = db.query(models.Link).filter(models.Link.short_code == payload.short_code).first()
+    new_code = security.clean_alias(payload.short_code)
+    if new_code:
+        if new_code != link.short_code:
+            existing = db.query(models.Link).filter(models.Link.short_code == new_code).first()
             if existing:
                 raise HTTPException(status_code=400, detail="Alias này đã được sử dụng!")
-        link.short_code = payload.short_code
-        
+        link.short_code = new_code
+
     if payload.name is not None:
         link.name = payload.name
     if payload.original_url:
-        link.original_url = payload.original_url
+        new_url = security.clean_target_url(payload.original_url)
+        if new_url != link.original_url:
+            link.original_url = new_url
+            reset_link_guard(link)
     if payload.status:
         link.status = payload.status
     if payload.expired_at is not None:
@@ -1393,8 +1628,6 @@ def admin_delete_workspace(workspace_id: int, current_user: models.User = Depend
     if not ws:
         raise HTTPException(status_code=404, detail="Không tìm thấy nhóm!")
         
-    db.query(models.WorkspaceMember).filter(models.WorkspaceMember.workspace_id == workspace_id).delete()
-    db.query(models.Link).filter(models.Link.workspace_id == workspace_id).delete()
-    db.delete(ws)
+    purge_workspace(workspace_id, db)
     db.commit()
     return {"status": "success", "message": "Xóa nhóm thành công!"}

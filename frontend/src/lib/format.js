@@ -67,8 +67,19 @@ export function fillDays(map, startIso, endIso) {
   return days;
 }
 
-export const todayUtc = () => new Date().toISOString().slice(0, 10);
-export const daysAgoUtc = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+/** Ngày theo giờ trên máy người xem, dạng YYYY-MM-DD (khớp với cách backend nhóm theo tham số tz) */
+export function localDay(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+export const todayLocal = () => localDay();
+export const daysAgoLocal = (n) => {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return localDay(d);
+};
+/** Số phút giờ địa phương lệch so với UTC (Việt Nam: 420) */
+export const tzOffsetMinutes = () => -new Date().getTimezoneOffset();
 
 export function hostOf(url) {
   try {

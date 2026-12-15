@@ -27,6 +27,10 @@ ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60")
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "adminslt@gmail.com").strip().lower()
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD") or DEV_ADMIN_PASSWORD
 
+# Tạo sẵn dữ liệu demo khi khởi động (demo@example.com, member@example.com)
+SEED_DEMO = _flag("SEED_DEMO")
+DEMO_PASSWORD = os.getenv("DEMO_PASSWORD") or "demo12345"
+
 # Database (mặc định là file SQLite trong thư mục backend)
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./shortlink.db")
 
@@ -46,6 +50,18 @@ FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
 
 # Chỉ dùng khi dev: trả mã OTP trong phản hồi API vì không có email
 SEND_RESET_LINK_IN_RESPONSE = _flag("SEND_RESET_LINK_IN_RESPONSE")
+
+# Liên kết không bao giờ chết (linkguard.py): kiểm tra trang gốc và gắn bản lưu Wayback
+LINK_GUARD = _flag("LINK_GUARD", "true")                                   # tắt hẳn: LINK_GUARD=false
+LINK_CHECK_HOURS = float(os.getenv("LINK_CHECK_HOURS", "12"))              # mỗi liên kết được kiểm tra lại sau chừng này giờ
+LINK_GUARD_POLL_MINUTES = float(os.getenv("LINK_GUARD_POLL_MINUTES", "10"))  # bao lâu tìm liên kết đến hạn một lần
+LINK_BROKEN_AFTER = int(os.getenv("LINK_BROKEN_AFTER", "2"))               # hỏng liên tiếp chừng này lần mới coi là đã hỏng
+LINK_CHECK_TIMEOUT = float(os.getenv("LINK_CHECK_TIMEOUT", "10"))
+ARCHIVE_SAVE = _flag("ARCHIVE_SAVE", "true")                               # yêu cầu Wayback lưu bản mới
+ARCHIVE_REFRESH_DAYS = int(os.getenv("ARCHIVE_REFRESH_DAYS", "30"))        # làm mới bản lưu sau chừng này ngày
+# Khóa miễn phí tại https://archive.org/account/s3.php giúp lưu bản mới ổn định hơn (không bắt buộc)
+ARCHIVE_ORG_KEY = os.getenv("ARCHIVE_ORG_KEY", "")
+ARCHIVE_ORG_SECRET = os.getenv("ARCHIVE_ORG_SECRET", "")
 
 
 def warnings() -> list:

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { Crown, Link2, Mail, Plus, Send, UserMinus, Users } from 'lucide-react';
+import { Crown, Link2, LogOut, Mail, Pencil, Plus, Send, Trash2, UserMinus, Users } from 'lucide-react';
 import Modal, { ConfirmModal } from '../../components/Modal';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, EmptyState, Input, PageHeader, Select, Skeleton } from '../../components/ui';
+import { Badge, Button, Card, EmptyState, IconButton, Input, PageHeader, Select, Skeleton } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDate } from '../../lib/format';
@@ -144,6 +144,7 @@ function MembersModal({ workspace, onClose }) {
                         aria-label={t('ws.role')}
                         className="h-8 cursor-pointer rounded-lg border border-line-strong bg-surface px-2 text-sm text-fg outline-none focus:border-accent"
                       >
+                        <option value="owner">{t('role.owner')}</option>
                         <option value="editor">{t('role.editor')}</option>
                         <option value="viewer">{t('role.viewer')}</option>
                       </select>
@@ -219,12 +220,76 @@ function CreateWorkspaceModal({ open, onClose }) {
   );
 }
 
+function RenameWorkspaceModal({ workspace, onClose }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const { refresh } = useWorkspace();
+  const [name, setName] = useState('');
+  const [forWs, setForWs] = useState(null);
+  const [loading, setLoading] = useState(false);
+  if (workspace !== forWs) {
+    setForWs(workspace);
+    if (workspace) setName(workspace.name);
+  }
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setLoading(true);
+    try {
+      await api(`/api/workspaces/${workspace.id}`, { method: 'PUT', body: { name: name.trim() } });
+      toast.success(t('ws.renamed'), name.trim());
+      await refresh();
+      onClose();
+    } catch (err) {
+      toast.error(t('ws.renameFail'), err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+  return (
+    <Modal open={!!workspace} onClose={onClose} title={t('ws.rename')} size="sm">
+      <form onSubmit={submit} className="flex flex-col gap-4">
+        <Input label={t('ws.name')} icon={Users} value={name} onChange={(e) => setName(e.target.value)} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+          <Button type="submit" loading={loading} disabled={!name.trim()}>
+            {t('common.save')}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 export default function Workspaces() {
   const { t, lang } = useI18n();
+  const toast = useToast();
   const navigate = useNavigate();
-  const { workspaces, loaded, currentId, select } = useWorkspace();
+  const { workspaces, loaded, currentId, select, refresh } = useWorkspace();
   const [create, setCreate] = useState(false);
   const [members, setMembers] = useState(null);
+  const [renaming, setRenaming] = useState(null);
+  const [confirm, setConfirm] = useState(null); // { kind: 'delete' | 'leave', ws }
+  const [busy, setBusy] = useState(false);
+
+  const runConfirm = async () => {
+    const { kind, ws } = confirm;
+    setBusy(true);
+    try {
+      if (kind === 'delete') await api(`/api/workspaces/${ws.id}`, { method: 'DELETE' });
+      else await api(`/api/workspaces/${ws.id}/leave`, { method: 'POST' });
+      toast.success(kind === 'delete' ? t('ws.deleted') : t('ws.left'), ws.name);
+      if (ws.id === currentId) select(null);
+      setConfirm(null);
+      await refresh();
+    } catch (err) {
+      toast.error(kind === 'delete' ? t('ws.deleteFail') : t('ws.leaveFail'), err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <>
@@ -247,7 +312,17 @@ export default function Workspaces() {
               <Card className={`flex h-full flex-col p-5 ${w.id === currentId ? 'ring-2 ring-accent' : ''}`}>
                 <div className="flex items-start justify-between gap-3">
                   <span className="flex size-11 items-center justify-center rounded-xl bg-gradient-to-br from-[#8b7cf6] to-[#2dd4bf] text-lg font-bold text-white">{w.name[0].toUpperCase()}</span>
-                  <RoleBadge role={w.role} />
+                  <div className="flex items-center gap-1">
+                    <RoleBadge role={w.role} />
+                    {w.role === 'owner' ? (
+                      <>
+                        <IconButton icon={Pencil} label={t('ws.rename')} onClick={() => setRenaming(w)} className="size-8" />
+                        <IconButton icon={Trash2} variant="danger" label={t('ws.delete')} onClick={() => setConfirm({ kind: 'delete', ws: w })} className="size-8" />
+                      </>
+                    ) : (
+                      <IconButton icon={LogOut} variant="danger" label={t('ws.leave')} onClick={() => setConfirm({ kind: 'leave', ws: w })} className="size-8" />
+                    )}
+                  </div>
                 </div>
                 <h3 className="mt-4 truncate text-lg font-semibold text-fg" title={w.name}>
                   {w.name}
@@ -278,6 +353,16 @@ export default function Workspaces() {
 
       <CreateWorkspaceModal open={create} onClose={() => setCreate(false)} />
       <MembersModal workspace={members} onClose={() => setMembers(null)} />
+      <RenameWorkspaceModal workspace={renaming} onClose={() => setRenaming(null)} />
+      <ConfirmModal
+        open={!!confirm}
+        onClose={() => setConfirm(null)}
+        onConfirm={runConfirm}
+        loading={busy}
+        title={confirm?.kind === 'delete' ? t('ws.delete') : t('ws.leave')}
+        confirmLabel={confirm?.kind === 'delete' ? t('ws.delete') : t('ws.leave')}
+        message={confirm ? t(confirm.kind === 'delete' ? 'ws.deleteMsg' : 'ws.leaveMsg', { name: confirm.ws.name }) : ''}
+      />
     </>
   );
 }

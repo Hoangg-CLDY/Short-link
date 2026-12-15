@@ -52,6 +52,15 @@ class Link(Base):
     params = Column(Text, nullable=True) # URL params để đính kèm thêm vào original_url
     expired_at = Column(DateTime, nullable=True) # Ngày hết hạn link
     created_at = Column(DateTime, default=func.now())
+    # Liên kết không bao giờ chết (linkguard.py)
+    health = Column(String, default="unknown")       # ok, broken, unknown
+    health_detail = Column(String, nullable=True)    # ví dụ "HTTP 404", "Quá thời gian chờ"
+    health_fails = Column(Integer, default=0)        # số lần hỏng liên tiếp
+    health_checked_at = Column(DateTime, nullable=True)
+    broken_since = Column(DateTime, nullable=True)
+    archive_url = Column(Text, nullable=True)        # bản lưu trên Wayback Machine
+    archived_at = Column(DateTime, nullable=True)    # thời điểm của bản lưu đó
+    archive_checked_at = Column(DateTime, nullable=True)
 
 # Bảng 6: Lưu trữ log tracking chi tiết phục vụ biểu đồ Analytics
 class ClickLog(Base):

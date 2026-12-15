@@ -4,6 +4,7 @@ import { motion } from 'motion/react';
 import { ArrowLeft, CalendarClock, CalendarDays, ExternalLink, FileDown, History, Lock, MonitorSmartphone, MousePointerClick, Pause, Pencil, Play, QrCode, Share2, Trash2, TrendingUp } from 'lucide-react';
 import { CopyButton } from '../../components/bits';
 import { AreaChart, BarList } from '../../components/charts';
+import { GuardCard } from '../../components/LinkGuard';
 import { DeleteLinkModal, EditLinkModal, QrModal, notifyLinksChanged } from '../../components/LinkModals';
 import { useToast } from '../../components/Toast';
 import { Button, Card, EmptyState, Skeleton, StatusBadge } from '../../components/ui';
@@ -177,6 +178,8 @@ export default function LinkDetail() {
           </div>
         </Card>
       </motion.div>
+
+      <GuardCard code={code} link={link} canEdit={canEdit} />
 
       <div className="mt-8 mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="text-lg font-bold text-fg">{t('detail.analytics')}</h2>

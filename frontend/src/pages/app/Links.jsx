@@ -12,6 +12,7 @@ import { openCreateLink, useLinks } from '../../lib/hooks';
 import { useI18n } from '../../lib/i18n';
 import { SPRING } from '../../lib/motion';
 import { useWorkspace } from '../../lib/workspace';
+import { GuardBadge } from '../../components/LinkGuard';
 import { LinkAvatar } from './shared';
 
 function LinkRow({ link, canEdit, onQr, onEdit, onDelete, onToggle, toggling }) {
@@ -37,6 +38,7 @@ function LinkRow({ link, canEdit, onQr, onEdit, onDelete, onToggle, toggling }) 
                 {link.name || `/${link.short_code}`}
               </Link>
               <StatusBadge status={link.status} />
+              <GuardBadge link={link} />
             </div>
             <div className="mt-1 flex min-w-0 items-center gap-1.5">
               <a href={url} target="_blank" rel="noreferrer" className="truncate font-mono text-sm text-accent hover:underline">

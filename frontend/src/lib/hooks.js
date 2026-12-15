@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
-import { daysAgoUtc, fillDays, todayUtc } from './format';
+import { daysAgoLocal, fillDays, todayLocal, tzOffsetMinutes } from './format';
 
 export const PERIODS = ['today', '7days', '30days', 'all'];
 
@@ -43,6 +43,7 @@ export function useAnalytics(code, period, workspaceId) {
   const load = useCallback(async () => {
     const q = new URLSearchParams();
     if (period !== 'all') q.set('period', period);
+    q.set('tz', String(tzOffsetMinutes()));
     if (code === 'all' && workspaceId) q.set('workspace_id', workspaceId);
     try {
       const data = await api(`/api/analytics/${encodeURIComponent(code)}${q.toString() ? `?${q}` : ''}`);
@@ -65,12 +66,12 @@ export function useAnalytics(code, period, workspaceId) {
 /** Chuỗi theo ngày cho biểu đồ, đã điền 0 cho ngày không có click */
 export function seriesFor(period, clicksOverTime = {}) {
   const keys = Object.keys(clicksOverTime).sort();
-  if (period === 'today') return fillDays(clicksOverTime, todayUtc(), todayUtc());
-  if (period === '7days') return fillDays(clicksOverTime, daysAgoUtc(6), todayUtc());
-  if (period === '30days') return fillDays(clicksOverTime, daysAgoUtc(29), todayUtc());
-  if (!keys.length) return fillDays({}, daysAgoUtc(6), todayUtc());
-  const start = keys[0] < daysAgoUtc(6) ? keys[0] : daysAgoUtc(6);
-  return fillDays(clicksOverTime, start, todayUtc());
+  if (period === 'today') return fillDays(clicksOverTime, todayLocal(), todayLocal());
+  if (period === '7days') return fillDays(clicksOverTime, daysAgoLocal(6), todayLocal());
+  if (period === '30days') return fillDays(clicksOverTime, daysAgoLocal(29), todayLocal());
+  if (!keys.length) return fillDays({}, daysAgoLocal(6), todayLocal());
+  const start = keys[0] < daysAgoLocal(6) ? keys[0] : daysAgoLocal(6);
+  return fillDays(clicksOverTime, start, todayLocal());
 }
 
 export const toItems = (obj = {}) => Object.entries(obj).map(([label, value]) => ({ label, value }));

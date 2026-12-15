@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { Activity, ArrowRight, Flame, Link2, MousePointerClick, Plus, Radio, Share2 } from 'lucide-react';
+import { Activity, ArrowRight, Flame, LifeBuoy, Link2, MousePointerClick, Plus, Radio, Share2 } from 'lucide-react';
 import { AreaChart, BarList } from '../../components/charts';
 import { Button, Card, EmptyState, PageHeader, Skeleton, StatusBadge } from '../../components/ui';
 import { api } from '../../lib/api';
@@ -20,7 +20,7 @@ function useAlerts(codes) {
     if (!key) return undefined;
     let alive = true;
     const load = () =>
-      api('/api/system/alerts', { auth: false })
+      api('/api/system/alerts')
         .then((d) => alive && setAlerts(d.alerts || []))
         .catch(() => {});
     load();
@@ -46,6 +46,7 @@ export default function Overview() {
   const series = useMemo(() => seriesFor(period, data?.charts?.clicks_over_time), [period, data]);
   const charts = data?.charts || {};
   const active = links.filter((l) => l.status === 'active').length;
+  const broken = links.filter((l) => l.status === 'active' && l.health === 'broken');
   const top = [...links].sort((a, b) => b.clicks - a.clicks).slice(0, 5);
   const name = (user?.email || '').split('@')[0];
 
@@ -91,6 +92,23 @@ export default function Overview() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {broken.length > 0 && (
+        <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} className="mb-6 flex items-start gap-3 rounded-2xl border border-danger/25 bg-danger-soft p-4">
+          <LifeBuoy className="mt-0.5 size-5 shrink-0 text-danger" aria-hidden />
+          <div className="text-sm">
+            <p className="font-semibold text-fg">{t('guard.ov.title', { n: broken.length })}</p>
+            {broken.map((l) => (
+              <p key={l.short_code} className="mt-0.5 text-muted">
+                <Link to={`/app/links/${encodeURIComponent(l.short_code)}`} className="font-mono font-semibold text-accent hover:underline">
+                  /{l.short_code}
+                </Link>{' '}
+                {l.archive_url ? t('guard.ov.rescued') : t('guard.ov.broken')}
+              </p>
+            ))}
+          </div>
+        </motion.div>
+      )}
 
       <motion.div variants={stagger(0.07)} initial="hidden" animate="show" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatTile hero icon={MousePointerClick} label={t('ov.stat.clicks')} value={data?.summary?.total_clicks ?? 0} text={t(`period.long.${period}`)} />
