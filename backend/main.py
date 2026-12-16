@@ -771,7 +771,11 @@ def perform_tracking_and_redirect(link: models.Link, request: Request, db: Sessi
             actions=[("Xem bản lưu", link.archive_url), ("Vẫn thử mở trang gốc", target_url)],
         )
 
-    return RedirectResponse(url=target_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+    # GET: 307 (không bị trình duyệt ghi nhớ nên lần nào cũng đếm được click).
+    # POST (sau khi nhập mật khẩu liên kết): 303 để trình duyệt mở trang gốc bằng GET.
+    # Nếu dùng 307, trình duyệt sẽ POST lại cả mật khẩu liên kết sang trang đích.
+    code = status.HTTP_303_SEE_OTHER if request.method == "POST" else status.HTTP_307_TEMPORARY_REDIRECT
+    return RedirectResponse(url=target_url, status_code=code)
 
 # --- API ĐIỀU HƯỚNG LINK & QUÉT ANALYTICS NGẦM ---
 @app.get("/{short_code}")

@@ -64,7 +64,19 @@ def test_password_protected_link(client, make_link):
     wrong = client.post(f"/{code}", data={"password": "sai"}, follow_redirects=False)
     assert wrong.status_code == 200 and "không chính xác" in wrong.text
     right = client.post(f"/{code}", data={"password": "bimat"}, follow_redirects=False)
-    assert right.status_code == 307
+    # 303 (không phải 307): trình duyệt mở trang gốc bằng GET, không gửi kèm mật khẩu sang trang đích
+    assert right.status_code == 303 and right.headers["location"] == "https://example.com/secret"
+
+
+def test_link_password_is_not_forwarded_to_the_destination(client, make_link):
+    code = make_link(url="https://example.com/form", params="utm_source=qr", password="bimat")
+    r = client.post(f"/{code}", data={"password": "bimat"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert "bimat" not in r.headers["location"]
+    # Liên kết không có mật khẩu mở bằng POST cũng không được chuyển tiếp dữ liệu form
+    plain = make_link(url="https://example.com/plain")
+    assert client.post(f"/{plain}", data={"password": "x"}, follow_redirects=False).status_code == 303
+    assert visit(client, plain).status_code == 307
 
 
 def test_link_password_guessing_is_limited(client, make_link):
