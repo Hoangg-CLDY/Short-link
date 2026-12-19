@@ -1039,6 +1039,39 @@ export default function App() {
     return { date: formattedDate, clicks: maxClicks };
   };
 
+  // const handleOAuthLogin = (provider) => {
+  //   setOauthProvider(provider);
+  //   setCustomOAuthEmail('');
+  //   setIsOAuthSimOpen(true);
+  // };
+
+  // const submitOAuthLogin = async (email, name) => {
+  //   try {
+  //     const response = await fetch(`${API_URL}/api/auth/oauth`, {
+  //       method: 'POST',
+  //       headers: { 'Content-Type': 'application/json' },
+  //       body: JSON.stringify({
+  //         provider: oauthProvider,
+  //         email: email.trim(),
+  //         name: name
+  //       })
+  //     });
+  //     const data = await response.json();
+  //     if (response.ok) {
+  //       localStorage.setItem('token', data.access_token);
+  //       localStorage.setItem('username', email.trim().split('@')[0]);
+  //       showNotification('success', '✅ Đăng nhập mạng xã hội', data.message);
+  //       setIsOAuthSimOpen(false);
+  //       setCurrentScreen('dashboard');
+  //       fetchAllLinks();
+  //     } else {
+  //       showNotification('error', '❌ Lỗi OAuth', data.detail);
+  //     }
+  //   } catch (err) {
+  //     showNotification('error', '💥 Lỗi', 'Hỏng kết nối backend.');
+  //   }
+  // };
+
   const handleToggleLinkStatus = async (shortCode) => {
     try {
       const token = localStorage.getItem('token');
@@ -1912,6 +1945,142 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* MODAL MÔ PHỎNG DỊCH VỤ OAUTH SSO (Commented out)
+      {isOAuthSimOpen && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 animate-fade-in text-black">
+          {oauthProvider === 'google' ? (
+            <div className="bg-white text-black rounded-2xl w-[360px] p-6 shadow-2xl flex flex-col gap-4 font-sans border border-gray-200">
+              <div className="flex flex-col items-center gap-1.5 mt-2">
+                <img src="https://upload.wikimedia.org/wikipedia/commons/c/c1/Google_%22G%22_logo.svg" alt="Google" className="w-8 h-8" />
+                <h3 className="text-base font-semibold text-[#202124]">{lang === 'vi' ? 'Đăng nhập bằng Google' : 'Sign in with Google'}</h3>
+                <p className="text-[11px] text-[#5f6368]">{lang === 'vi' ? 'để tiếp tục đến SLinkTrack' : 'to continue to SLinkTrack'}</p>
+              </div>
+
+              <div className="flex flex-col gap-2 mt-2">
+                {[
+                  { name: 'Nguyễn Văn An', email: 'an.nguyen@gmail.com' },
+                  { name: 'Trần Thị Bình', email: 'binh.tran@gmail.com' },
+                  { name: 'Phan Văn Cường', email: 'cuong.phan@gmail.com' }
+                ].map((account) => (
+                  <button 
+                    key={account.email}
+                    type="button"
+                    onClick={() => submitOAuthLogin(account.email, account.name)}
+                    className="w-full text-left p-3 rounded-lg border border-[#dadce0] hover:bg-[#f8f9fa] transition-colors flex items-center gap-3 cursor-pointer"
+                  >
+                    <div className="w-6 h-6 rounded-full bg-[#6c5ce7] text-white font-bold flex items-center justify-center text-xs uppercase">
+                      {account.name[0]}
+                    </div>
+                    <div>
+                      <div className="text-xs font-semibold text-[#3c4043]">{account.name}</div>
+                      <div className="text-[10px] text-[#5f6368]">{account.email}</div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+
+              <div className="border-t border-[#dadce0] pt-3 flex flex-col gap-2">
+                <div className="text-[11px] text-[#5f6368] font-semibold">{lang === 'vi' ? 'Hoặc nhập tài khoản Google khác:' : 'Or enter custom Google account:'}</div>
+                <div className="flex gap-2">
+                  <input 
+                    type="email" 
+                    placeholder="example@gmail.com"
+                    value={customOAuthEmail}
+                    onChange={(e) => setCustomOAuthEmail(e.target.value)}
+                    className="flex-1 bg-white border border-[#dadce0] rounded-lg px-3 py-1.5 text-xs text-[#202124] outline-none font-mono"
+                  />
+                  <button 
+                    type="button"
+                    onClick={() => {
+                      if (!customOAuthEmail.includes('@')) {
+                        showNotification('warning', '⚠️ Định dạng', 'Vui lòng nhập đúng định dạng email!');
+                        return;
+                      }
+                      submitOAuthLogin(customOAuthEmail, customOAuthEmail.split('@')[0]);
+                    }}
+                    className="bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-bold px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+                  >
+                    {lang === 'vi' ? 'Tiếp tục' : 'Next'}
+                  </button>
+                </div>
+              </div>
+
+              <button 
+                type="button"
+                onClick={() => setIsOAuthSimOpen(false)}
+                className="w-full text-center text-xs text-[#1a73e8] hover:underline cursor-pointer py-1.5 mt-1 border border-[#dadce0] rounded-lg"
+              >
+                {lang === 'vi' ? 'Hủy bỏ' : 'Cancel'}
+              </button>
+            </div>
+          ) : (
+            <div className="bg-[#f0f2f5] text-black rounded-2xl w-[400px] shadow-2xl flex flex-col overflow-hidden font-sans border border-[#dddfe2]">
+              <div className="bg-[#1877f2] p-4 text-white flex items-center justify-between">
+                <span className="text-sm font-bold flex items-center gap-1.5">
+                  <img src="https://upload.wikimedia.org/wikipedia/commons/0/51/Facebook_f_logo_%282019%29.svg" alt="FB" className="w-5 h-5 invert brightness-0" />
+                  {lang === 'vi' ? 'Đăng nhập bằng Facebook' : 'Log in with Facebook'}
+                </span>
+                <button type="button" onClick={() => setIsOAuthSimOpen(false)} className="text-white hover:opacity-80 text-sm cursor-pointer">✕</button>
+              </div>
+
+              <div className="p-6 flex flex-col gap-4 bg-white">
+                <div className="flex gap-4 items-start border-b border-[#dadde1] pb-4">
+                  <div className="w-12 h-12 rounded-xl bg-[#6c5ce7] text-white flex items-center justify-center font-bold text-lg shadow-inner shrink-0">
+                    SL
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-bold text-[#1c1e21]">{lang === 'vi' ? 'Tiếp tục truy cập SLinkTrack?' : 'Continue accessing SLinkTrack?'}</h4>
+                    <p className="text-[11px] text-[#606770] mt-1 leading-relaxed">
+                      {lang === 'vi' 
+                        ? 'SLinkTrack sẽ nhận được thông tin công khai: tên, ảnh đại diện và địa chỉ email của bạn.' 
+                        : 'SLinkTrack will receive your public profile info: name, avatar, and email address.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <button 
+                    type="button"
+                    onClick={() => submitOAuthLogin('fb_user_demo@gmail.com', 'Facebook User')}
+                    className="w-full bg-[#1877f2] hover:bg-[#166fe5] text-white font-bold py-2.5 rounded-lg text-xs cursor-pointer transition-colors text-center"
+                  >
+                    {lang === 'vi' ? 'Tiếp tục dưới tên Facebook User' : 'Continue as Facebook User'}
+                  </button>
+                  <p className="text-[10px] text-[#606770] text-center">{lang === 'vi' ? 'Email liên kết: fb_user_demo@gmail.com' : 'Linked email: fb_user_demo@gmail.com'}</p>
+                </div>
+
+                <div className="border-t border-[#dadde1] pt-4 flex flex-col gap-2">
+                  <div className="text-[11px] text-[#606770] font-semibold">{lang === 'vi' ? 'Hoặc nhập email Facebook khác:' : 'Or enter custom Facebook email:'}</div>
+                  <div className="flex gap-2">
+                    <input 
+                      type="email" 
+                      placeholder="facebook_account@gmail.com"
+                      value={customOAuthEmail}
+                      onChange={(e) => setCustomOAuthEmail(e.target.value)}
+                      className="flex-1 bg-white border border-[#ccd0d5] rounded-lg px-3 py-1.5 text-xs text-black outline-none font-mono"
+                    />
+                    <button 
+                      type="button"
+                      onClick={() => {
+                        if (!customOAuthEmail.includes('@')) {
+                          showNotification('warning', '⚠️ Định dạng', 'Vui lòng nhập đúng định dạng email!');
+                          return;
+                        }
+                        submitOAuthLogin(customOAuthEmail, customOAuthEmail.split('@')[0]);
+                      }}
+                      className="bg-[#42b72a] hover:bg-[#36a420] text-white text-xs font-bold px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+                    >
+                      {lang === 'vi' ? 'Tiếp tục' : 'Next'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      */}
 
       {currentScreen === 'workspaces' && (
         <div className="flex w-full min-h-screen text-[#e8e8f0]">
