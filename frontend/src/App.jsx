@@ -698,6 +698,244 @@ export default function App() {
     }
   };
 
+  // --- ADMIN USERS CRUD ACTIONS ---
+  const handleAdminUserSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) return;
+
+      const headers = {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      };
+
+      let url = `${API_URL}/api/admin/users`;
+      let method = 'POST';
+      let payload = {
+        email: adminUserEmail.trim(),
+        username: adminUserUsername.trim(),
+        password: adminUserPassword,
+        role: adminUserRole
+      };
+
+      if (adminEditingUser) {
+        url = `${API_URL}/api/admin/users/${adminEditingUser.id}`;
+        method = 'PUT';
+        payload = {
+          username: adminUserUsername.trim(),
+          role: adminUserRole
+        };
+        if (adminUserPassword) {
+          payload.password = adminUserPassword;
+        }
+      }
+
+      const response = await fetch(url, {
+        method,
+        headers,
+        body: JSON.stringify(payload)
+      });
+
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', '📋 Thành công', data.message || 'Thao tác người dùng thành công!');
+        setIsAdminUserModalOpen(false);
+        setAdminEditingUser(null);
+        setAdminUserEmail('');
+        setAdminUserUsername('');
+        setAdminUserPassword('');
+        setAdminUserRole('member');
+        fetchAdminData();
+      } else {
+        showNotification('error', '❌ Lỗi', data.detail || 'Không thể thực hiện yêu cầu.');
+      }
+    } catch (err) {
+      console.error(err);
+      showNotification('error', '💥 Lỗi', 'Hỏng kết nối.');
+    }
+  };
+
+  const handleAdminDeleteUser = async (userId) => {
+    if (!window.confirm(lang === 'vi' ? 'Bạn có chắc chắn muốn xóa người dùng này? Tất cả các liên kết liên quan sẽ bị xóa!' : 'Are you sure you want to delete this user? All associated links will be removed!')) {
+      return;
+    }
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_URL}/api/admin/users/${userId}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', '🗑️ Thành công', data.message || 'Đã xóa người dùng.');
+        fetchAdminData();
+      } else {
+        showNotification('error', '❌ Lỗi', data.detail);
+      }
+    } catch (err) {
+      console.error(err);
+      showNotification('error', '💥 Lỗi', 'Hỏng kết nối.');
+    }
+  };
+
+  // --- ADMIN LINKS CRUD ACTIONS ---
+  const handleAdminLinkSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) return;
+
+      const headers = {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      };
+
+      let url = `${API_URL}/api/admin/links`;
+      let method = 'POST';
+      let payload = {
+        url: adminLinkUrl.trim(),
+        name: adminLinkName.trim(),
+        alias: adminLinkAlias.trim() || null,
+        expired_at: adminLinkExpiredAt ? new Date(adminLinkExpiredAt).toISOString() : null,
+        owner_email: adminLinkOwnerEmail.trim() || null
+      };
+
+      if (adminEditingLink) {
+        url = `${API_URL}/api/admin/links/${adminEditingLink.id}`;
+        method = 'PUT';
+        payload = {
+          short_code: adminLinkAlias.trim(),
+          name: adminLinkName.trim(),
+          original_url: adminLinkUrl.trim(),
+          status: adminLinkStatus,
+          expired_at: adminLinkExpiredAt ? new Date(adminLinkExpiredAt).toISOString() : null
+        };
+      }
+
+      const response = await fetch(url, {
+        method,
+        headers,
+        body: JSON.stringify(payload)
+      });
+
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', '📋 Thành công', data.message || 'Thao tác liên kết thành công!');
+        setIsAdminLinkModalOpen(false);
+        setAdminEditingLink(null);
+        setAdminLinkUrl('');
+        setAdminLinkAlias('');
+        setAdminLinkName('');
+        setAdminLinkOwnerEmail('');
+        setAdminLinkExpiredAt('');
+        setAdminLinkStatus('active');
+        fetchAdminData();
+      } else {
+        showNotification('error', '❌ Lỗi', data.detail || 'Không thể thực hiện yêu cầu.');
+      }
+    } catch (err) {
+      console.error(err);
+      showNotification('error', '💥 Lỗi', 'Hỏng kết nối.');
+    }
+  };
+
+  const handleAdminDeleteLink = async (linkId) => {
+    if (!window.confirm(lang === 'vi' ? 'Bạn có chắc chắn muốn xóa liên kết này?' : 'Are you sure you want to delete this link?')) {
+      return;
+    }
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_URL}/api/admin/links/${linkId}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', '🗑️ Thành công', data.message || 'Đã xóa liên kết.');
+        fetchAdminData();
+      } else {
+        showNotification('error', '❌ Lỗi', data.detail);
+      }
+    } catch (err) {
+      console.error(err);
+      showNotification('error', '💥 Lỗi', 'Hỏng kết nối.');
+    }
+  };
+
+  // --- ADMIN WORKSPACES CRUD ACTIONS ---
+  const handleAdminWorkspaceSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) return;
+
+      const headers = {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      };
+
+      let url = `${API_URL}/api/admin/workspaces`;
+      let method = 'POST';
+      let payload = {
+        name: adminWorkspaceName.trim(),
+        owner_email: adminWorkspaceOwnerEmail.trim()
+      };
+
+      if (adminEditingWorkspace) {
+        url = `${API_URL}/api/admin/workspaces/${adminEditingWorkspace.id}`;
+        method = 'PUT';
+        payload = {
+          name: adminWorkspaceName.trim()
+        };
+      }
+
+      const response = await fetch(url, {
+        method,
+        headers,
+        body: JSON.stringify(payload)
+      });
+
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', '📋 Thành công', data.message || 'Thao tác nhóm thành công!');
+        setIsAdminWorkspaceModalOpen(false);
+        setAdminEditingWorkspace(null);
+        setAdminWorkspaceName('');
+        setAdminWorkspaceOwnerEmail('');
+        fetchAdminData();
+      } else {
+        showNotification('error', '❌ Lỗi', data.detail || 'Không thể thực hiện yêu cầu.');
+      }
+    } catch (err) {
+      console.error(err);
+      showNotification('error', '💥 Lỗi', 'Hỏng kết nối.');
+    }
+  };
+
+  const handleAdminDeleteWorkspace = async (workspaceId) => {
+    if (!window.confirm(lang === 'vi' ? 'Bạn có chắc chắn muốn xóa nhóm này? Tất cả thành viên và liên kết của nhóm sẽ bị xóa!' : 'Are you sure you want to delete this workspace? All members and workspace links will be removed!')) {
+      return;
+    }
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_URL}/api/admin/workspaces/${workspaceId}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const data = await response.json();
+      if (response.ok) {
+        showNotification('success', '🗑️ Thành công', data.message || 'Đã xóa nhóm.');
+        fetchAdminData();
+      } else {
+        showNotification('error', '❌ Lỗi', data.detail);
+      }
+    } catch (err) {
+      console.error(err);
+      showNotification('error', '💥 Lỗi', 'Hỏng kết nối.');
+    }
+  };
+
   const handleUpdateMemberRole = async (userId, newRole) => {
     try {
       const token = localStorage.getItem('token');
@@ -1740,6 +1978,538 @@ export default function App() {
                 )}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {currentScreen === 'admin' && (
+        <div className="flex w-full min-h-screen text-[#e8e8f0]">
+          {/* SIDEBAR */}
+          <aside className="w-[220px] bg-[#111118] border-r border-[rgba(255,255,255,0.07)] flex flex-col py-6 fixed top-0 left-0 bottom-0 select-none">
+            <div className="px-5 pb-7 flex items-center gap-2.5">
+              <div className="text-xl font-extrabold text-[#e8e8f0]">SLink<span className="text-[#a29bfe]">Track</span></div>
+            </div>
+            <div className="px-3 mb-1 flex-1">
+              <div className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs cursor-pointer ${currentScreen === 'dashboard' ? 'bg-[rgba(108,92,231,0.15)] text-[#a29bfe]' : 'text-[#7a7a9a] hover:bg-[#18181f]'}`} onClick={() => setCurrentScreen('dashboard')}>📊 {t.dashboardTitle}</div>
+              <div className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs cursor-pointer mt-1 ${currentScreen === 'workspaces' ? 'bg-[rgba(108,92,231,0.15)] text-[#a29bfe]' : 'text-[#7a7a9a] hover:bg-[#18181f]'}`} onClick={() => setCurrentScreen('workspaces')}>👥 {t.workspaces}</div>
+              {(userRole === 'admin' || username.toLowerCase().startsWith('admin')) && (
+                <div className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs cursor-pointer mt-1 ${currentScreen === 'admin' ? 'bg-[rgba(108,92,231,0.15)] text-[#a29bfe]' : 'text-[#7a7a9a] hover:bg-[#18181f]'}`} onClick={() => { fetchAdminData(); setCurrentScreen('admin'); }}>
+                  ⚙️ {lang === 'vi' ? 'Quản trị hệ thống' : 'System Admin'}
+                </div>
+              )}
+            </div>
+            <div className="px-5 pt-4 border-t border-[rgba(255,255,255,0.07)] flex justify-between items-center">
+              <div className="text-[11px] font-semibold truncate max-w-[80px]">{username}</div>
+              <button className="text-[10px] text-[#ff7675] cursor-pointer" onClick={() => { localStorage.clear(); setCurrentScreen('login'); }}>{t.logout}</button>
+            </div>
+          </aside>
+
+          {/* MAIN CONTENT AREA */}
+          <div className="ml-[220px] flex-1 flex flex-col">
+            {/* Header */}
+            <div className="bg-[#111118] border-b border-[rgba(255,255,255,0.07)] px-7 py-3.5 flex items-center justify-between sticky top-0">
+              <div className="text-sm font-bold flex items-center gap-2">
+                <span>⚙️ {lang === 'vi' ? 'Hệ thống Quản trị viên' : 'System Administrator Panel'}</span>
+              </div>
+              
+              <div className="flex items-center gap-2">
+                <button className="text-xs bg-[#18181f] border border-[rgba(255,255,255,0.1)] px-3 py-1.5 rounded-lg text-white hover:bg-[rgba(255,255,255,0.05)] cursor-pointer transition-colors" onClick={fetchAdminData}>
+                  🔄 {lang === 'vi' ? 'Làm mới' : 'Refresh'}
+                </button>
+                <select value={lang} onChange={(e) => updateLanguage(e.target.value)} className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none cursor-pointer">
+                  <option value="vi">VN</option>
+                  <option value="en">EN</option>
+                </select>
+                <select value={theme} onChange={(e) => { setTheme(e.target.value); localStorage.setItem('theme', e.target.value); }} className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none cursor-pointer">
+                  <option value="dark">{lang === 'vi' ? 'Tối' : 'Dark'}</option>
+                  <option value="light">{lang === 'vi' ? 'Sáng' : 'Light'}</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Content Container */}
+            <div className="p-7">
+              {/* Tab Navigation */}
+              <div className="flex gap-2 mb-4 border-b border-[rgba(255,255,255,0.07)] pb-3">
+                <button 
+                  onClick={() => setAdminTab('users')}
+                  className={`text-xs px-4 py-2 rounded-lg font-bold transition-all cursor-pointer ${adminTab === 'users' ? 'bg-[#6c5ce7] text-white' : 'bg-[#111118] text-[#7a7a9a] border border-[rgba(255,255,255,0.05)] hover:text-white'}`}
+                >
+                  👥 {lang === 'vi' ? 'Người dùng' : 'Users'} ({adminUsers.length})
+                </button>
+                <button 
+                  onClick={() => setAdminTab('links')}
+                  className={`text-xs px-4 py-2 rounded-lg font-bold transition-all cursor-pointer ${adminTab === 'links' ? 'bg-[#6c5ce7] text-white' : 'bg-[#111118] text-[#7a7a9a] border border-[rgba(255,255,255,0.05)] hover:text-white'}`}
+                >
+                  🔗 {lang === 'vi' ? 'Liên kết rút gọn' : 'Shortened Links'} ({adminLinks.length})
+                </button>
+                <button 
+                  onClick={() => setAdminTab('workspaces')}
+                  className={`text-xs px-4 py-2 rounded-lg font-bold transition-all cursor-pointer ${adminTab === 'workspaces' ? 'bg-[#6c5ce7] text-white' : 'bg-[#111118] text-[#7a7a9a] border border-[rgba(255,255,255,0.05)] hover:text-white'}`}
+                >
+                  🏢 {lang === 'vi' ? 'Nhóm' : 'Workspaces'} ({adminWorkspaces.length})
+                </button>
+              </div>
+
+              {/* Actions Header Bar */}
+              <div className="flex justify-between items-center mb-6 bg-[#14141c] border border-[rgba(255,255,255,0.05)] p-4 rounded-xl shadow-lg">
+                <div className="text-xs text-[#7a7a9a]">
+                  {lang === 'vi' ? 'Thực hiện thêm mới, chỉnh sửa thông tin hoặc xóa các bản ghi hệ thống.' : 'Create, edit or delete system records dynamically.'}
+                </div>
+                <div>
+                  {adminTab === 'users' && (
+                    <button 
+                      onClick={() => {
+                        setAdminEditingUser(null);
+                        setAdminUserEmail('');
+                        setAdminUserUsername('');
+                        setAdminUserPassword('');
+                        setAdminUserRole('member');
+                        setIsAdminUserModalOpen(true);
+                      }}
+                      className="bg-[#6c5ce7] hover:bg-[#5b4bc4] text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer"
+                    >
+                      ➕ {lang === 'vi' ? 'Thêm người dùng' : 'Add User'}
+                    </button>
+                  )}
+                  {adminTab === 'links' && (
+                    <button 
+                      onClick={() => {
+                        setAdminEditingLink(null);
+                        setAdminLinkUrl('');
+                        setAdminLinkAlias('');
+                        setAdminLinkName('');
+                        setAdminLinkOwnerEmail('');
+                        setAdminLinkExpiredAt('');
+                        setAdminLinkStatus('active');
+                        setIsAdminLinkModalOpen(true);
+                      }}
+                      className="bg-[#6c5ce7] hover:bg-[#5b4bc4] text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer"
+                    >
+                      ➕ {lang === 'vi' ? 'Thêm liên kết' : 'Add Link'}
+                    </button>
+                  )}
+                  {adminTab === 'workspaces' && (
+                    <button 
+                      onClick={() => {
+                        setAdminEditingWorkspace(null);
+                        setAdminWorkspaceName('');
+                        setAdminWorkspaceOwnerEmail('');
+                        setIsAdminWorkspaceModalOpen(true);
+                      }}
+                      className="bg-[#6c5ce7] hover:bg-[#5b4bc4] text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer"
+                    >
+                      ➕ {lang === 'vi' ? 'Tạo Nhóm mới' : 'Create Workspace'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Tab Content: Users */}
+              {adminTab === 'users' && (
+                <div className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-xl overflow-hidden shadow-xl animate-fade-in">
+                  <div className="p-4 bg-[#14141c] font-bold text-xs text-[#a29bfe] uppercase">{lang === 'vi' ? 'Danh sách người dùng hệ thống' : 'System Users Directory'}</div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left">
+                      <thead>
+                        <tr className="bg-[#18181f] text-[10px] text-[#7a7a9a] uppercase border-b border-[rgba(255,255,255,0.07)]">
+                          <th className="p-4">ID</th>
+                          <th className="p-4">Email</th>
+                          <th className="p-4">{lang === 'vi' ? 'Tên tài khoản' : 'Username'}</th>
+                          <th className="p-4">{lang === 'vi' ? 'Vai trò' : 'Role'}</th>
+                          <th className="p-4 text-center">{lang === 'vi' ? 'Số liên kết' : 'Links Created'}</th>
+                          <th className="p-4 text-center">{lang === 'vi' ? 'Số nhóm tham gia' : 'Workspaces Joined'}</th>
+                          <th className="p-4">{lang === 'vi' ? 'Ngày tham gia' : 'Joined Date'}</th>
+                          <th className="p-4 text-center">{lang === 'vi' ? 'Hành động' : 'Actions'}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {adminUsers.map((u) => (
+                          <tr key={u.id} className="border-b border-[rgba(255,255,255,0.04)] text-xs hover:bg-[rgba(255,255,255,0.01)] transition-colors">
+                            <td className="p-4 font-mono text-[#7a7a9a]">{u.id}</td>
+                            <td className="p-4 font-mono text-[#e8e8f0]">{u.email}</td>
+                            <td className="p-4 font-mono text-[#a29bfe]">{u.username}</td>
+                            <td className="p-4">
+                              <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold ${u.role === 'admin' ? 'bg-[rgba(255,118,117,0.15)] text-[#ff7675]' : 'bg-[rgba(108,92,231,0.15)] text-[#a29bfe]'}`}>
+                                {u.role.toUpperCase()}
+                              </span>
+                            </td>
+                            <td className="p-4 text-center font-mono font-bold text-[#55efc4]">{u.link_count}</td>
+                            <td className="p-4 text-center font-mono font-bold text-[#fdcb6e]">{u.workspace_count}</td>
+                            <td className="p-4 font-mono text-[#7a7a9a]">{u.created_at}</td>
+                            <td className="p-4 text-center">
+                              <div className="flex gap-2 justify-center">
+                                <button 
+                                  onClick={() => {
+                                    setAdminEditingUser(u);
+                                    setAdminUserEmail(u.email);
+                                    setAdminUserUsername(u.username !== 'N/A' ? u.username : '');
+                                    setAdminUserPassword('');
+                                    setAdminUserRole(u.role);
+                                    setIsAdminUserModalOpen(true);
+                                  }}
+                                  className="text-[10px] bg-[rgba(255,255,255,0.05)] hover:bg-[rgba(255,255,255,0.1)] px-2 py-1 rounded cursor-pointer transition-colors text-white"
+                                >
+                                  ✏️ {lang === 'vi' ? 'Sửa' : 'Edit'}
+                                </button>
+                                <button 
+                                  disabled={u.email === 'adminslt@gmail.com'}
+                                  onClick={() => handleAdminDeleteUser(u.id)}
+                                  className={`text-[10px] px-2 py-1 rounded cursor-pointer transition-colors ${u.email === 'adminslt@gmail.com' ? 'bg-[#18181f] text-[#7a7a9a] cursor-not-allowed opacity-50' : 'bg-[rgba(255,118,117,0.15)] text-[#ff7675] hover:bg-[rgba(255,118,117,0.3)]'}`}
+                                >
+                                  🗑️ {lang === 'vi' ? 'Xóa' : 'Delete'}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Tab Content: Links */}
+              {adminTab === 'links' && (
+                <div className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-xl overflow-hidden shadow-xl animate-fade-in">
+                  <div className="p-4 bg-[#14141c] font-bold text-xs text-[#a29bfe] uppercase">{lang === 'vi' ? 'Danh sách liên kết hệ thống' : 'System Links Directory'}</div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left">
+                      <thead>
+                        <tr className="bg-[#18181f] text-[10px] text-[#7a7a9a] uppercase border-b border-[rgba(255,255,255,0.07)]">
+                          <th className="p-4">ID</th>
+                          <th className="p-4">{t.tableShort}</th>
+                          <th className="p-4">{lang === 'vi' ? 'Tên liên kết' : 'Link Name'}</th>
+                          <th className="p-4">{lang === 'vi' ? 'Liên kết gốc' : 'Original URL'}</th>
+                          <th className="p-4 text-center">{t.tableClicks}</th>
+                          <th className="p-4">{lang === 'vi' ? 'Người tạo' : 'Creator Email'}</th>
+                          <th className="p-4">{lang === 'vi' ? 'Trạng thái' : 'Status'}</th>
+                          <th className="p-4">{lang === 'vi' ? 'Ngày tạo' : 'Created At'}</th>
+                          <th className="p-4 text-center">{lang === 'vi' ? 'Hành động' : 'Actions'}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {adminLinks.map((l) => (
+                          <tr key={l.id} className="border-b border-[rgba(255,255,255,0.04)] text-xs hover:bg-[rgba(255,255,255,0.01)] transition-colors">
+                            <td className="p-4 font-mono text-[#7a7a9a]">{l.id}</td>
+                            <td className="p-4 font-mono text-[#a29bfe]">/{l.short_code}</td>
+                            <td className="p-4 text-[#e8e8f0] truncate max-w-[100px]" title={l.name}>{l.name || '—'}</td>
+                            <td className="p-4 font-mono text-[#7a7a9a] truncate max-w-[150px]" title={l.original_url}>{l.original_url}</td>
+                            <td className="p-4 text-center font-mono font-bold text-[#55efc4]">{l.clicks}</td>
+                            <td className="p-4 font-mono text-[#e8e8f0]">{l.owner_email}</td>
+                            <td className="p-4">
+                              {l.status === 'active' && (
+                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-[rgba(85,239,196,0.15)] text-[#2ed573]">
+                                  {lang === 'vi' ? 'Đang chạy' : 'Running'}
+                                </span>
+                              )}
+                              {l.status === 'paused' && (
+                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-[rgba(253,203,110,0.15)] text-[#eccc68]">
+                                  {lang === 'vi' ? 'Tạm dừng' : 'Paused'}
+                                </span>
+                              )}
+                              {l.status === 'expired' && (
+                                <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-[rgba(255,118,117,0.15)] text-[#ff4757]">
+                                  {lang === 'vi' ? 'Kết thúc' : 'Ended'}
+                                </span>
+                              )}
+                            </td>
+                            <td className="p-4 font-mono text-[#7a7a9a]">{l.created_at}</td>
+                            <td className="p-4 text-center">
+                              <div className="flex gap-2 justify-center">
+                                <button 
+                                  onClick={() => {
+                                    setAdminEditingLink(l);
+                                    setAdminLinkUrl(l.original_url);
+                                    setAdminLinkAlias(l.short_code);
+                                    setAdminLinkName(l.name || '');
+                                    setAdminLinkStatus(l.status);
+                                    setAdminLinkExpiredAt(l.expired_at ? l.expired_at : '');
+                                    setIsAdminLinkModalOpen(true);
+                                  }}
+                                  className="text-[10px] bg-[rgba(255,255,255,0.05)] hover:bg-[rgba(255,255,255,0.1)] px-2 py-1 rounded cursor-pointer transition-colors text-white"
+                                >
+                                  ✏️ {lang === 'vi' ? 'Sửa' : 'Edit'}
+                                </button>
+                                <button 
+                                  onClick={() => handleAdminDeleteLink(l.id)}
+                                  className="text-[10px] bg-[rgba(255,118,117,0.15)] text-[#ff7675] hover:bg-[rgba(255,118,117,0.3)] px-2 py-1 rounded cursor-pointer transition-colors"
+                                >
+                                  🗑️ {lang === 'vi' ? 'Xóa' : 'Delete'}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Tab Content: Workspaces */}
+              {adminTab === 'workspaces' && (
+                <div className="bg-[#111118] border border-[rgba(255,255,255,0.07)] rounded-xl overflow-hidden shadow-xl animate-fade-in">
+                  <div className="p-4 bg-[#14141c] font-bold text-xs text-[#a29bfe] uppercase">{lang === 'vi' ? 'Danh sách nhóm trên hệ thống' : 'System Workspaces Directory'}</div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left">
+                      <thead>
+                        <tr className="bg-[#18181f] text-[10px] text-[#7a7a9a] uppercase border-b border-[rgba(255,255,255,0.07)]">
+                          <th className="p-4">ID</th>
+                          <th className="p-4">{t.workspaceName}</th>
+                          <th className="p-4">{lang === 'vi' ? 'Chủ sở hữu' : 'Owner/Creator'}</th>
+                          <th className="p-4 text-center">{lang === 'vi' ? 'Số thành viên' : 'Members'}</th>
+                          <th className="p-4 text-center">{lang === 'vi' ? 'Số liên kết' : 'Links'}</th>
+                          <th className="p-4">{lang === 'vi' ? 'Ngày lập nhóm' : 'Created At'}</th>
+                          <th className="p-4 text-center">{lang === 'vi' ? 'Hành động' : 'Actions'}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {adminWorkspaces.map((w) => (
+                          <tr key={w.id} className="border-b border-[rgba(255,255,255,0.04)] text-xs hover:bg-[rgba(255,255,255,0.01)] transition-colors">
+                            <td className="p-4 font-mono text-[#7a7a9a]">{w.id}</td>
+                            <td className="p-4 font-bold text-[#e8e8f0]">{w.name}</td>
+                            <td className="p-4 font-mono text-[#a29bfe]">{w.owner_email}</td>
+                            <td className="p-4 text-center font-mono font-bold text-[#fdcb6e]">{w.member_count}</td>
+                            <td className="p-4 text-center font-mono font-bold text-[#55efc4]">{w.link_count}</td>
+                            <td className="p-4 font-mono text-[#7a7a9a]">{w.created_at}</td>
+                            <td className="p-4 text-center">
+                              <div className="flex gap-2 justify-center">
+                                <button 
+                                  onClick={() => {
+                                    setAdminEditingWorkspace(w);
+                                    setAdminWorkspaceName(w.name);
+                                    setAdminWorkspaceOwnerEmail(w.owner_email);
+                                    setIsAdminWorkspaceModalOpen(true);
+                                  }}
+                                  className="text-[10px] bg-[rgba(255,255,255,0.05)] hover:bg-[rgba(255,255,255,0.1)] px-2 py-1 rounded cursor-pointer transition-colors text-white"
+                                >
+                                  ✏️ {lang === 'vi' ? 'Sửa' : 'Edit'}
+                                </button>
+                                <button 
+                                  onClick={() => handleAdminDeleteWorkspace(w.id)}
+                                  className="text-[10px] bg-[rgba(255,118,117,0.15)] text-[#ff7675] hover:bg-[rgba(255,118,117,0.3)] px-2 py-1 rounded cursor-pointer transition-colors"
+                                >
+                                  🗑️ {lang === 'vi' ? 'Xóa' : 'Delete'}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL THÊM/SỬA NGƯỜI DÙNG (ADMIN) */}
+      {isAdminUserModalOpen && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+          <div className="bg-[#111118] border border-[rgba(255,255,255,0.12)] rounded-2xl w-[400px] p-6 shadow-2xl animate-fade-in text-[#e8e8f0]">
+            <h3 className="text-base font-bold mb-4 flex items-center justify-between">
+              <span>👥 {adminEditingUser ? (lang === 'vi' ? 'Sửa thông tin người dùng' : 'Edit User') : (lang === 'vi' ? 'Thêm người dùng mới' : 'Add New User')}</span>
+              <button className="text-sm font-normal text-[#7a7a9a] hover:text-white" onClick={() => setIsAdminUserModalOpen(false)}>✕</button>
+            </h3>
+            <form onSubmit={handleAdminUserSubmit} className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">Email</label>
+                <input 
+                  required 
+                  disabled={!!adminEditingUser}
+                  type="email" 
+                  className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none disabled:opacity-50" 
+                  value={adminUserEmail} 
+                  onChange={(e) => setAdminUserEmail(e.target.value)} 
+                  placeholder="user@example.com" 
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{lang === 'vi' ? 'Tên tài khoản (Username)' : 'Username'}</label>
+                <input 
+                  type="text" 
+                  className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none" 
+                  value={adminUserUsername} 
+                  onChange={(e) => setAdminUserUsername(e.target.value)} 
+                  placeholder="username" 
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">
+                  {lang === 'vi' ? 'Mật khẩu' : 'Password'} {adminEditingUser && `(${lang === 'vi' ? 'Bỏ trống nếu không đổi' : 'Leave blank to keep'})`}
+                </label>
+                <input 
+                  required={!adminEditingUser}
+                  type="password" 
+                  className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none" 
+                  value={adminUserPassword} 
+                  onChange={(e) => setAdminUserPassword(e.target.value)} 
+                  placeholder="******" 
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{lang === 'vi' ? 'Vai trò hệ thống' : 'System Role'}</label>
+                <select 
+                  className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none cursor-pointer" 
+                  value={adminUserRole} 
+                  onChange={(e) => setAdminUserRole(e.target.value)}
+                >
+                  <option value="member">MEMBER</option>
+                  <option value="admin">ADMIN</option>
+                </select>
+              </div>
+              
+              <div className="flex justify-end gap-2 pt-2 border-t border-[rgba(255,255,255,0.05)]">
+                <button type="button" className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] px-4 py-2 rounded-lg text-xs text-[#a29bfe] cursor-pointer" onClick={() => setIsAdminUserModalOpen(false)}>
+                  {lang === 'vi' ? 'Hủy' : 'Cancel'}
+                </button>
+                <button type="submit" className="bg-[#6c5ce7] hover:bg-[#5b4bc4] px-4 py-2 rounded-lg text-white text-xs font-bold cursor-pointer">
+                  {lang === 'vi' ? 'Lưu lại' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL THÊM/SỬA LIÊN KẾT (ADMIN) */}
+      {isAdminLinkModalOpen && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+          <div className="bg-[#111118] border border-[rgba(255,255,255,0.12)] rounded-2xl w-[450px] p-6 shadow-2xl animate-fade-in text-[#e8e8f0]">
+            <h3 className="text-base font-bold mb-4 flex items-center justify-between">
+              <span>🔗 {adminEditingLink ? (lang === 'vi' ? 'Sửa thông tin liên kết' : 'Edit Link') : (lang === 'vi' ? 'Thêm liên kết mới' : 'Add New Link')}</span>
+              <button className="text-sm font-normal text-[#7a7a9a] hover:text-white" onClick={() => setIsAdminLinkModalOpen(false)}>✕</button>
+            </h3>
+            <form onSubmit={handleAdminLinkSubmit} className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{lang === 'vi' ? 'Tên liên kết' : 'Link Name'}</label>
+                <input 
+                  type="text" 
+                  className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none" 
+                  value={adminLinkName} 
+                  onChange={(e) => setAdminLinkName(e.target.value)} 
+                  placeholder={lang === 'vi' ? 'Ví dụ: Chiến dịch hè' : 'e.g. Summer Campaign'} 
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{lang === 'vi' ? 'Liên kết gốc (Destination URL)' : 'Destination URL'}</label>
+                <input 
+                  required 
+                  type="url" 
+                  className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none" 
+                  value={adminLinkUrl} 
+                  onChange={(e) => setAdminLinkUrl(e.target.value)} 
+                  placeholder="https://example.com/very-long-url" 
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{lang === 'vi' ? 'Alias / Shortcode' : 'Shortcode'}</label>
+                <input 
+                  type="text" 
+                  className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none" 
+                  value={adminLinkAlias} 
+                  onChange={(e) => setAdminLinkAlias(e.target.value)} 
+                  placeholder={lang === 'vi' ? 'Bỏ trống để tự tạo mã' : 'Leave blank to auto-generate'} 
+                />
+              </div>
+              
+              {!adminEditingLink && (
+                <div className="flex flex-col gap-1">
+                  <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{lang === 'vi' ? 'Email người sở hữu (Bỏ trống = Hệ thống)' : 'Owner Email (Blank = System)'}</label>
+                  <input 
+                    type="email" 
+                    className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none" 
+                    value={adminLinkOwnerEmail} 
+                    onChange={(e) => setAdminLinkOwnerEmail(e.target.value)} 
+                    placeholder="user@example.com" 
+                  />
+                </div>
+              )}
+
+              {adminEditingLink && (
+                <div className="flex flex-col gap-1">
+                  <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{lang === 'vi' ? 'Trạng thái hoạt động' : 'Status'}</label>
+                  <select 
+                    className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none cursor-pointer" 
+                    value={adminLinkStatus} 
+                    onChange={(e) => setAdminLinkStatus(e.target.value)}
+                  >
+                    <option value="active">{lang === 'vi' ? 'Đang chạy (Active)' : 'Active'}</option>
+                    <option value="paused">{lang === 'vi' ? 'Tạm dừng (Paused)' : 'Paused'}</option>
+                  </select>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{lang === 'vi' ? 'Ngày hết hạn (Không bắt buộc)' : 'Expiration Date (Optional)'}</label>
+                <input 
+                  type="datetime-local" 
+                  className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none font-mono" 
+                  value={adminLinkExpiredAt ? adminLinkExpiredAt.substring(0, 16) : ''} 
+                  onChange={(e) => setAdminLinkExpiredAt(e.target.value)} 
+                />
+              </div>
+              
+              <div className="flex justify-end gap-2 pt-2 border-t border-[rgba(255,255,255,0.05)]">
+                <button type="button" className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] px-4 py-2 rounded-lg text-xs text-[#a29bfe] cursor-pointer" onClick={() => setIsAdminLinkModalOpen(false)}>
+                  {lang === 'vi' ? 'Hủy' : 'Cancel'}
+                </button>
+                <button type="submit" className="bg-[#6c5ce7] hover:bg-[#5b4bc4] px-4 py-2 rounded-lg text-white text-xs font-bold cursor-pointer">
+                  {lang === 'vi' ? 'Lưu lại' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL THÊM/SỬA NHÓM (ADMIN) */}
+      {isAdminWorkspaceModalOpen && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+          <div className="bg-[#111118] border border-[rgba(255,255,255,0.12)] rounded-2xl w-[400px] p-6 shadow-2xl animate-fade-in text-[#e8e8f0]">
+            <h3 className="text-base font-bold mb-4 flex items-center justify-between">
+              <span>👥 {adminEditingWorkspace ? (lang === 'vi' ? 'Sửa thông tin nhóm' : 'Edit Workspace') : (lang === 'vi' ? 'Tạo nhóm mới' : 'Create New Workspace')}</span>
+              <button className="text-sm font-normal text-[#7a7a9a] hover:text-white" onClick={() => setIsAdminWorkspaceModalOpen(false)}>✕</button>
+            </h3>
+            <form onSubmit={handleAdminWorkspaceSubmit} className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{lang === 'vi' ? 'Tên nhóm' : 'Workspace Name'}</label>
+                <input 
+                  required 
+                  type="text" 
+                  className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none" 
+                  value={adminWorkspaceName} 
+                  onChange={(e) => setAdminWorkspaceName(e.target.value)} 
+                  placeholder={lang === 'vi' ? 'Ví dụ: Phòng Marketing' : 'e.g. Marketing Dept'} 
+                />
+              </div>
+              
+              {!adminEditingWorkspace && (
+                <div className="flex flex-col gap-1">
+                  <label className="text-[10px] font-bold text-[#7a7a9a] uppercase">{lang === 'vi' ? 'Email Trưởng nhóm (Owner)' : 'Workspace Owner Email'}</label>
+                  <input 
+                    required
+                    type="email" 
+                    className="bg-[#18181f] border border-[rgba(255,255,255,0.07)] rounded-lg p-2.5 text-xs text-white outline-none" 
+                    value={adminWorkspaceOwnerEmail} 
+                    onChange={(e) => setAdminWorkspaceOwnerEmail(e.target.value)} 
+                    placeholder="user@example.com" 
+                  />
+                </div>
+              )}
+              
+              <div className="flex justify-end gap-2 pt-2 border-t border-[rgba(255,255,255,0.05)]">
+                <button type="button" className="bg-[#18181f] border border-[rgba(255,255,255,0.1)] px-4 py-2 rounded-lg text-xs text-[#a29bfe] cursor-pointer" onClick={() => setIsAdminWorkspaceModalOpen(false)}>
+                  {lang === 'vi' ? 'Hủy' : 'Cancel'}
+                </button>
+                <button type="submit" className="bg-[#6c5ce7] hover:bg-[#5b4bc4] px-4 py-2 rounded-lg text-white text-xs font-bold cursor-pointer">
+                  {lang === 'vi' ? 'Lưu lại' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
